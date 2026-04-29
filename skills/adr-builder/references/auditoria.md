@@ -208,6 +208,30 @@ Após rodar os 11 checks, monte um relatório estruturado:
 
 Depois do relatório, seguir para o Step A3 do SKILL.md (perguntar como proceder).
 
+## Check 13 — Version grounding (opt-in via `--enforce-version-grounding`)
+
+**Verificar:** se a ADR declara `stack_version`, deve ter sido calibrada (auto-avaliação de confiança) e — quando confiança < alta — ter um stack-ref linkado em `stack_ref` cobrindo todos os claims feature-versão do corpo.
+
+**Casos:**
+
+| Frontmatter | Classificação |
+|---|---|
+| `stack: universal` ou `stack_version: null` | PASS (n/a — versão não se aplica) |
+| `version_grounding` ausente ou inválido | FIX-INTERVIEW |
+| `version_grounding: unverified` | FIX-INTERVIEW (calibração nunca rodou ou falhou) |
+| `version_grounding: verified` + `version_verified` ausente | FIX-INTERVIEW |
+| `version_grounding: cached` + `stack_ref` ausente | FIX-INTERVIEW |
+| `version_grounding: cached` + `stack_ref` aponta para arquivo inexistente | FIX-INTERVIEW |
+| `version_grounding: cached` + stack-ref schema inválido | FIX-INTERVIEW |
+| `version_grounding: cached` + stack-ref TTL vencido | FIX-INTERVIEW (sugerir `/devflow stack-ref:refresh`) |
+| `version_grounding: cached` + stack-ref sem claims na tabela auditável | FIX-INTERVIEW |
+| `version_grounding: cached` + ≥1 claim com status ≠ `verified` | FIX-INTERVIEW (citar claims problemáticos) |
+| Tudo OK | PASS |
+
+**Quando bloqueia o gate:** apenas com flag `--enforce-version-grounding` + `--enforce-gate`. Default: check ausente, comportamento legado preservado.
+
+**Como corrigir:** rodar `/devflow stack-ref:new <stack> <version>` para gerar stack-ref ou `/devflow stack-ref:refresh <stack> <version>` se já existe mas está stale.
+
 ## Regras de conduta na auditoria
 
 - **Não reescreva sem autorização.** A auditoria só diagnostica; correção vem apenas após o usuário escolher "Corrigir" no Step A3.

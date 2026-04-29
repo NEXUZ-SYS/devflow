@@ -2,13 +2,17 @@
 // adr-audit — deterministic 12-check auditor for ADR documents (Suite A backbone, V-phase gate)
 // Usage: node scripts/adr-audit.mjs <file> [--format=json|pretty] [--enforce-gate]
 //                                          [--apply-fix-auto] [--no-fix-auto]
-// Spec ref: docs/superpowers/specs/2026-04-24-adr-system-v2-design.md §6.2, §6.3, §6.7
+//                                          [--enforce-version-grounding]
+// Spec refs:
+//   docs/superpowers/specs/2026-04-24-adr-system-v2-design.md §6.2, §6.3, §6.7
+//   docs/superpowers/specs/2026-04-28-version-grounding-stack-refs-design.md §3, §5 (Check 13)
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, basename, join } from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import { parse, stringify } from './lib/adr-frontmatter.mjs';
 import { validateGraph } from './lib/adr-graph.mjs';
+import { parseStackRef, validateSchema as validateStackRefSchema, isFresh, extractClaims } from './lib/stack-refs.mjs';
 
 const args = process.argv.slice(2);
 const file = args.find((a) => !a.startsWith('--'));
@@ -17,6 +21,7 @@ const flags = {
   enforceGate: args.includes('--enforce-gate'),
   applyFixAuto: args.includes('--apply-fix-auto'),
   noFixAuto: args.includes('--no-fix-auto'),
+  enforceVersionGrounding: args.includes('--enforce-version-grounding'),
 };
 
 if (!file) {
@@ -56,6 +61,11 @@ async function runAudit(file, content, flags) {
     check11_padroesNomeados(body, dir),
     await check12_grafo(file),
   ];
+
+  // Check 13 (opt-in) — version grounding
+  if (flags.enforceVersionGrounding) {
+    checks.push(check13_versionGrounding(frontmatter, dir));
+  }
 
   // S3 — Aprovado status auto-demotes FIX-AUTO to FIX-INTERVIEW
   const isApproved = frontmatter.status === 'Aprovado';
@@ -398,12 +408,84 @@ async function check12_grafo(file) {
   };
 }
 
+// ─── Check 13 — Version grounding (opt-in) ─────────────────────────────────
+
+function check13_versionGrounding(frontmatter, adrDir) {
+  const id = 13;
+  const name = 'Version grounding';
+  const stack = frontmatter.stack;
+  const stackVersion = frontmatter.stack_version;
+  const grounding = frontmatter.version_grounding;
+  const stackRef = frontmatter.stack_ref;
+  const verifiedDate = frontmatter.version_verified;
+
+  // 1. n/a quando aplicável (universal ou stack_version=null)
+  if (stack === 'universal' || !stackVersion) {
+    return { id, name, status: 'PASS', diagnosis: 'n/a — stack=universal ou stack_version=null' };
+  }
+
+  // 2. grounding inválido
+  const validGroundings = ['verified', 'cached', 'unverified', 'n/a'];
+  if (!validGroundings.includes(grounding)) {
+    return { id, name, status: 'FIX-INTERVIEW', diagnosis: `version_grounding inválido: ${grounding}` };
+  }
+
+  // 3. unverified sempre exige interview
+  if (grounding === 'unverified') {
+    return { id, name, status: 'FIX-INTERVIEW', diagnosis: 'version_grounding=unverified — calibração nunca rodou ou falhou' };
+  }
+
+  // 4. version_verified obrigatório se grounding != n/a
+  if (grounding !== 'n/a' && !verifiedDate) {
+    return { id, name, status: 'FIX-INTERVIEW', diagnosis: 'version_verified ausente para grounding != n/a' };
+  }
+
+  // 5. cached exige stack_ref existente, válido, fresh, com claims todos verified
+  if (grounding === 'cached') {
+    if (!stackRef) {
+      return { id, name, status: 'FIX-INTERVIEW', diagnosis: 'version_grounding=cached mas stack_ref ausente' };
+    }
+    // Resolver path: stack_ref é relativo a .context/. adrDir é tipicamente .../.context/docs/adrs/
+    const contextRoot = adrDir.replace(/\/docs\/adrs\/?$/, '');
+    const refPath = `${contextRoot}/${stackRef}`;
+    let content;
+    try {
+      content = readFileSync(refPath, 'utf-8');
+    } catch {
+      return { id, name, status: 'FIX-INTERVIEW', diagnosis: `stack_ref aponta para arquivo inexistente: ${refPath}` };
+    }
+    let ref;
+    try {
+      ref = parseStackRef(content);
+    } catch (err) {
+      return { id, name, status: 'FIX-INTERVIEW', diagnosis: `stack_ref inválido (parse): ${err.message}` };
+    }
+    const schemaCheck = validateStackRefSchema(ref);
+    if (!schemaCheck.valid) {
+      return { id, name, status: 'FIX-INTERVIEW', diagnosis: `stack_ref inválido (schema): ${schemaCheck.errors.join('; ')}` };
+    }
+    if (!isFresh(ref.frontmatter)) {
+      return { id, name, status: 'FIX-INTERVIEW', diagnosis: `stack_ref stale (TTL vencido em ${ref.frontmatter.ttl_until})` };
+    }
+    const claims = extractClaims(ref.body);
+    if (claims.length === 0) {
+      return { id, name, status: 'FIX-INTERVIEW', diagnosis: 'stack_ref sem claims auditáveis registrados' };
+    }
+    const unverifiedClaims = claims.filter((c) => c.status !== 'verified');
+    if (unverifiedClaims.length > 0) {
+      return { id, name, status: 'FIX-INTERVIEW', diagnosis: `stack_ref tem ${unverifiedClaims.length} claim(s) não-verified: ${unverifiedClaims.map((c) => c.claim).join('; ')}` };
+    }
+  }
+
+  return { id, name, status: 'PASS', diagnosis: `grounding=${grounding}, verified=${verifiedDate ?? 'n/a'}` };
+}
+
 // ─── Pretty printer ────────────────────────────────────────────────────────
 
 function printPretty(r) {
   console.log(`=== Auditoria de ${basename(r.file)} ===\n`);
   console.log(`Resumo:`);
-  console.log(`  ✅ PASS: ${r.summary.pass}/12`);
+  console.log(`  ✅ PASS: ${r.summary.pass}/${r.checks.length}`);
   console.log(`  🔧 FIX-AUTO: ${r.summary.fix_auto}`);
   console.log(`  ❓ FIX-INTERVIEW: ${r.summary.fix_interview}\n`);
   console.log(`Detalhamento:`);
