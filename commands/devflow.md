@@ -58,6 +58,10 @@ Parse the first argument and route to the matching section below. Do NOT treat k
 | `auto` | `/devflow auto` section | Yes → `devflow:prevc-flow` |
 | `autonomy:*` | `/devflow auto` section | Yes → `devflow:prevc-flow` |
 | `scale:*` | `/devflow [description]` section | Yes → `devflow:prevc-flow` |
+| `stack-ref:new` | `/devflow stack-ref:new` section | Yes → `devflow:stack-refs-builder` |
+| `stack-ref:import` | `/devflow stack-ref:import` section | Yes → `devflow:stack-refs-builder` |
+| `stack-ref:refresh` | `/devflow stack-ref:refresh` section | Yes → `devflow:stack-refs-builder` |
+| `stack-ref:audit` | `/devflow stack-ref:audit` section | Yes → `devflow:stack-refs-builder` |
 | anything else | `/devflow [description]` section | Yes → `devflow:prevc-flow` |
 
 **Critical:** `update` is NOT a task description. It MUST route to the `/devflow update` section and execute shell commands directly. Never invoke `context-sync` or any other skill for `update`.
@@ -87,6 +91,12 @@ COMMANDS
   /devflow-sync               Update .context/ with current project state
   /devflow-sync <scope>       Update only docs, agents, or skills
   /devflow-recall <query>   Search MemPalace for project memories
+
+STACK-REFS (version grounding)
+  /devflow stack-ref:new <s> <v>   Create a new stack-ref via fetch
+  /devflow stack-ref:import <path> Import from external collection (manual)
+  /devflow stack-ref:refresh       Refresh stale stack-refs
+  /devflow stack-ref:audit         Audit stack-refs schema/TTL/claims
 
 SCALE
   /devflow scale:QUICK <d>    Bug fix, typo         → E → V
@@ -386,6 +396,25 @@ Then show a consolidated "Next Steps" section with only the features that are **
 2. Atualiza `.context/` existente com o estado atual do projeto
 3. Scope opcional: `docs`, `agents`, `skills` (default: tudo)
 4. Usa dotcontext MCP (Full) ou scan standalone (Lite)
+
+### `/devflow stack-ref:new <stack> <version>`
+1. Invoke `devflow:stack-refs-builder` skill em modo `new`
+2. Verifica versão via `adr-verify-version.mjs`, fetcha fontes oficiais via WebFetch
+3. Grava `.context/docs/stack-refs/<stack>/<version>.md` e regenera índice
+
+### `/devflow stack-ref:import <path>`
+1. Invoke `devflow:stack-refs-builder` skill em modo `import`
+2. Lista candidatos do `<path>` (recursivo), infere stack/versão por arquivo
+3. Apresenta plano de migration; usuário confirma por arquivo
+4. Executa via `stack-refs-import.mjs`; regenera índice
+
+### `/devflow stack-ref:refresh [stack] [version]`
+1. Invoke `devflow:stack-refs-builder` skill em modo `refresh`
+2. Sem args: re-fetcha todos com TTL vencido. Com args: alvo específico.
+
+### `/devflow stack-ref:audit [stack]`
+1. Invoke `devflow:stack-refs-builder` skill em modo `audit`
+2. Valida schema, TTL, claims-coverage de todos os stack-refs
 
 ### `/devflow [description]`
 1. Parse the description and optional scale parameter
