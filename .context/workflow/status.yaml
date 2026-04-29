@@ -1,44 +1,64 @@
 project:
-  name: "mempalace-integration"
+  name: "version-grounding-stack-refs"
   scale: MEDIUM
-  started: "2026-04-09T00:39:52.050Z"
-  current_phase: V
+  started: "2026-04-29T00:26:30.000Z"
+  current_phase: E
 
 phases:
   P:
-    status: filled
-    started_at: "2026-04-09T00:39:52.050Z"
-    completed_at: "2026-04-09T01:43:45.145Z"
-  R:
-    status: filled
-    started_at: "2026-04-09T01:43:45.416Z"
-    completed_at: "2026-04-09T01:44:02.643Z"
-  E:
-    status: filled
-    started_at: "2026-04-09T01:44:02.644Z"
-    completed_at: "2026-04-09T01:44:07.899Z"
-  V:
     status: completed
-    started_at: "2026-04-09T01:44:07.899Z"
-    completed_at: "2026-04-09T01:45:45.273Z"
+    started_at: "2026-04-29T00:26:30.000Z"
+    completed_at: "2026-04-29T00:26:30.000Z"
     outputs:
-      - path: "hooks/session-start"
+      - path: "docs/superpowers/specs/2026-04-28-version-grounding-stack-refs-design.md"
         status: filled
-      - path: "hooks/post-compact"
+      - path: ".context/plans/version-grounding-stack-refs.md"
         status: filled
+  R:
+    status: completed
+    started_at: "2026-04-29T00:26:30.000Z"
+    completed_at: "2026-04-29T20:04:12.000Z"
+    reviews:
+      architect: PASS
+      code_reviewer: "PASS (com observações não-blocking)"
+      security_auditor: "PASS (3 findings resolvidos)"
+    findings_resolved:
+      - id: SEC-001
+        severity: MEDIUM
+        title: "Path traversal em stack/version"
+        resolution: "validateStackName + validateVersion adicionados em lib/stack-refs.mjs"
+      - id: SEC-002
+        severity: LOW
+        title: "Fetch sem timeout em verifyVersion"
+        resolution: "AbortController 10s em adr-verify-version.mjs"
+      - id: SEC-003
+        severity: LOW
+        title: "Importer trust boundary"
+        resolution: "Seção Trust boundary + validação no Step I1 do stack-refs-builder skill"
+  E:
+    status: in_progress
+    started_at: "2026-04-29T20:04:12.000Z"
+  V:
+    status: pending
   C:
-    status: skipped
-    reason: "Not required for scale MEDIUM"
+    status: pending
 
 execution:
   history:
-    - timestamp: "2026-04-09T01:45:45.273Z"
-      phase: V
+    - timestamp: "2026-04-29T00:26:30.000Z"
+      phase: P
       action: completed
-  last_activity: "2026-04-09T01:45:45.273Z"
-  resume_context: "Fase V (Validação) concluída"
+    - timestamp: "2026-04-29T20:04:12.000Z"
+      phase: R
+      action: completed
+    - timestamp: "2026-04-29T20:04:12.000Z"
+      phase: E
+      action: started
+  last_activity: "2026-04-29T20:04:12.000Z"
+  resume_context: "Plan revised pos-Review (3 security ajustes aplicados). E phase iniciada — supervised autonomy, MEDIUM scale, 12 tasks TDD-ordered. Branch isolation pendente via devflow:git-strategy."
 
 approval:
   plan_created: true
-  plan_approved: false
-
+  plan_approved: true
+  plan_approved_at: "2026-04-29T20:04:12.000Z"
+  reviews_passed: true
