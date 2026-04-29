@@ -106,6 +106,19 @@ Format rules:
 - Guardrails as bullets starting with `SEMPRE` / `NUNCA` / `QUANDO…ENTÃO` (uppercase)
 - Enforcement as `- [ ]` GFM checkboxes
 
+### Step 4.5 — Version grounding (apenas se `stack_version` foi declarado)
+
+Se o frontmatter coletado tem `stack_version` não-nulo (ex: `"5.9.x"`) e `stack` mapeado em `${CLAUDE_PLUGIN_ROOT}/scripts/lib/source-map.mjs`, rodar o procedimento completo de version grounding.
+
+**Referência:** `references/version-grounding.md` — 8 passos cobrindo calibração anti-confabulação, verificação de existência (registry público), fetch de release notes, extração de claims, geração de stack-ref em `.context/docs/stack-refs/<stack>/<version>.md`, e interview de claims unverified.
+
+Após este step, frontmatter do ADR deve ter:
+- `version_verified: <YYYY-MM-DD>`
+- `version_grounding: <verified|cached|unverified|n/a>`
+- `stack_ref: <path|null>`
+
+Se `stack_version` não foi declarado ou stack é `universal`, marcar `version_grounding: n/a` (default do template) e seguir.
+
 ### Step 5 — Self-review against checklist
 
 Mentally run through `references/checklist-qualidade.md`. Fix anything that fails. Mark `<a definir>` for what couldn't be fixed; flag at end.
@@ -125,12 +138,12 @@ Regenerates `.context/docs/adrs/README.md` with 14 columns including the new ent
 Verify the new file passes the 12 checks:
 
 ```bash
-node ${CLAUDE_PLUGIN_ROOT}/scripts/adr-audit.mjs .context/docs/adrs/${num}-${slug}-v1.0.0.md --enforce-gate
+node ${CLAUDE_PLUGIN_ROOT}/scripts/adr-audit.mjs .context/docs/adrs/${num}-${slug}-v1.0.0.md --enforce-gate --enforce-version-grounding
 ```
 
 If FIX-INTERVIEW: present gaps to user, choose whether to fix or commit-as-is.
 
-If 12/12 PASS: commit with message `feat(adr): add ${num}-${slug}-v1.0.0 — <título curto>`.
+If all checks PASS (12 sem grounding, 13 com): commit with message `feat(adr): add ${num}-${slug}-v1.0.0 — <título curto>`.
 
 ---
 
@@ -144,10 +157,20 @@ Accept `<file>`, prefix (e.g. `001`), or slug. Resolve to canonical filename:
 node ${CLAUDE_PLUGIN_ROOT}/scripts/adr-update-index.mjs --resolve=<query>
 ```
 
+### Step A1.5 — Version grounding refresh (se aplicável)
+
+Se o ADR resolvido tem `stack_version != null` e `stack` mapeado em `source-map.mjs`:
+
+1. Verificar se `version_verified` é fresh (≤ 90 dias atrás)
+2. Se stale ou ausente: rodar procedimento de `references/version-grounding.md`
+3. Se rede indisponível: marcar grounding como `unverified` e prosseguir (Check 13 emitirá FIX-INTERVIEW se a flag estiver ligada — usuário decide)
+
+Se `stack_version: null` ou `stack: universal`: pular este step.
+
 ### Step A2 — Run audit lib
 
 ```bash
-node ${CLAUDE_PLUGIN_ROOT}/scripts/adr-audit.mjs <resolved-file> --format=json
+node ${CLAUDE_PLUGIN_ROOT}/scripts/adr-audit.mjs <resolved-file> --format=json --enforce-version-grounding
 ```
 
 Parse output JSON. Capture: `summary` (pass/fix_auto/fix_interview counts), `checks` array, `status_gate` (if Aprovado-protected).
@@ -234,7 +257,7 @@ EVOLVE always runs as PREVC SMALL (P → E → V), so the V phase Step 2.5 picks
 
 ---
 
-## Hard rules (12 — Hard Rule #4: do NOT deviate from template)
+## Hard rules (13 — Hard Rule #4: do NOT deviate from template)
 
 1. **Never generate without alternatives considered** — push back until ≥1 discarded option provided.
 2. **Never generate vague guardrails** — refuse "boas práticas", "ter cuidado", "considerar" — require code-review-verifiable rules.
@@ -248,6 +271,7 @@ EVOLVE always runs as PREVC SMALL (P → E → V), so the V phase Step 2.5 picks
 10. **Length 80-120 lines** (180 with tabular exception). Density: trigger semantic for technical reader, never tutorial.
 11. **Never package without explicit confirmation** — adapted for DevFlow: never commit without user approval; never auto-merge.
 12. **Frontmatter graph is navigation metadata, not generation context** — never load referenced ADRs as context during generation/audit. Mention slug, never expand.
+13. **Version grounding obrigatório quando `stack_version` está presente.** NUNCA atribuir feature específica à versão sem evidência citada na seção Evidências OU presença correspondente no stack-ref linkado por `stack_ref`. NUNCA comparar com versões hiper-específicas de alternativas (ex: "Litestar 2.13"); use range ("Litestar 2.x"). SEMPRE justificar a escolha da versão por **propriedades arquiteturais estáveis** (não features de release recente). QUANDO citar feature específica da versão, ENTÃO `stack_ref` deve apontar para stack-ref que contenha quote-âncora dessa feature.
 
 ## Reference files (loaded on demand)
 
@@ -256,6 +280,7 @@ EVOLVE always runs as PREVC SMALL (P → E → V), so the V phase Step 2.5 picks
 - `references/auditoria.md` — AUDIT 11 checks (Check 12 added by adr-graph.mjs)
 - `references/checklist-qualidade.md` — pre-delivery self-review
 - `references/saida-distribuicao.md` — DevFlow-adapted output (writes to `.context/docs/adrs/`, no zip)
+- `references/version-grounding.md` — procedimento de calibração + interview de grounding (Step 4.5/A1.5)
 
 ## Asset files
 
