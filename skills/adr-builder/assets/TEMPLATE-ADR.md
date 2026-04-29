@@ -13,6 +13,10 @@ supersedes: []          # lista de slugs de ADRs substituídas (metadado estrutu
 refines: []             # ADR-pai que esta refina (ex: SLO refina arquitetura). Metadado de navegação humana — ver Hard Rule #12
 protocol_contract: null # nome do contrato + versão quando category=protocol-contracts (ex: "PosV1"); null caso contrário
 decision_kind: firm     # firm | gated | reversible. "gated" marca portão de revisão futura; "reversible" marca experimento
+stack_version: null     # opcional. Versão específica da stack (ex: "5.9.x"). Trigger para Check 13 (version grounding)
+version_verified: null  # YYYY-MM-DD da última calibração de grounding. null = nunca rodada
+version_grounding: n/a  # verified | cached | unverified | n/a. "n/a" se stack=universal ou stack_version=null
+stack_ref: null         # path relativo a .context/ apontando para stack-ref. Obrigatório se version_grounding=cached
 ---
 
 # ADR — <Título Curto da Decisão>
