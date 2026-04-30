@@ -1,0 +1,8 @@
+# Test workspace — não é projeto real, apenas artefato de validação.
+# Trunk-based para que o hook git-strategy não bloqueie writes neste subdiretório.
+git:
+  strategy: trunk-based
+  protectedBranches: []
+  prCli: none
+  branchProtection: false
+  autoFinish: false
