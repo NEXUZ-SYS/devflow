@@ -174,9 +174,9 @@ phases:
           - "merge e sinalização do release"
 generated: "2026-09-11"
 status: filled
-progress: 0
+progress: 6
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-11T12:19:36.113Z"
+lastUpdated: "2026-09-11T22:25:39.055Z"
 ---
 
 # Rastreabilidade de execução com tracker externo
@@ -220,4 +220,42 @@ lastUpdated: "2026-09-11T12:19:36.113Z"
 
 ## Execution History
 
-> Last updated: 2026-09-11T12:19:36.113Z | Progress: 0%
+> Last updated: 2026-09-11T22:25:39.055Z | Progress: 6%
+
+### phase-1 [DONE]
+- Started: 2026-09-11T19:04:30.300Z
+- Completed: 2026-09-11T19:04:30.300Z
+
+### phase-2 [DONE]
+- Started: 2026-09-11T19:04:31.163Z
+- Completed: 2026-09-11T19:04:31.163Z
+
+### phase-3 [IN PROGRESS]
+- Started: 2026-09-11T19:04:29.176Z
+- Completed: 2026-09-11T22:22:20.181Z
+
+- [x] Step 1: Tasks 1-6: config, contenção + ledger, classificação, cronômetro, contrato + mapa, fatos do git em lote *(2026-09-11T22:22:20.181Z)*
+  - Output: Tasks 1-6: libs puras com guard de fornecedor e de pureza; PoC de symlink da fase R reproduzida e barrada
+  - Notes: Tasks 1 a 6 concluídas, cada uma com revisão independente.
+
+| Task | Commits |
+|---|---|
+| 1 readTracker | 376ca05 |
+| 2 contenção + ledger | e6da840, e9b525c |
+| 3 classify | b1334dd |
+| 4 timing | 5e61285, 45f2a0c |
+| 5 contrato + mapa | ccfae57, 238af7a, 2e2c777, 61b837b |
+| 6 progress-git | e596da2, 5864c1b, 68b1e70 |
+
+Defeitos que vieram do plano e foram corrigidos nas rodadas de revisão:
+- `validateEvent` aceitava campo ausente, tipo trocado e campo desconhecido;
+- a poda do cronômetro truncava tudo em qualquer erro de E/S;
+- o contrato aceitava array no lugar de URI, e o mapa perdia campo obrigatório;
+- `gate.allowTools` aceitava ferramenta de escrita;
+- ambiente de git herdado furava a contenção do `trackedRuntime`;
+- `commitsInfo` aceitava registro forjado;
+- o patch-id mudava com a config do usuário.
+
+Sensores do contrato E, todos verdes: lint, unit 2384/2384, integration 192/192 e e2e.
+- [ ] Step 2: Task 7: shim post-commit/post-rewrite e instalador só em .git/hooks (trecho impresso sob core.hooksPath) *(in progress)*
+  - Notes: Task 7 em andamento: shim post-commit/post-rewrite e instalador só em .git/hooks (D12), com o trecho inserido logo após o `#!` num hook alheio e saída 3 sob core.hooksPath ou lefthook. Regressão obrigatória: tests/hooks/test-post-merge-mempalace.sh (17/17 antes da mudança).
