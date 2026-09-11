@@ -15,6 +15,12 @@ stable="$common_dir/devflow-hooks/$HOOK"
 if [ -f "$stable" ] && grep -qF -- "$MARKER" "$stable" 2>/dev/null; then rm -f "$stable"; fi
 
 dest="$common_dir/hooks/$HOOK"
+# Link simbólico é tratado como hook alheio: nunca escrevemos através dele
+# (achado da re-revisão: cat > sobre um symlink reescreveria o alvo externo).
+if [ -h "$dest" ]; then
+  echo "⚠️  $dest é um link simbólico: tratado como hook alheio, não escrevo nele. Se você encadeou o trecho nele, apague manualmente as linhas com '$MARKER'." >&2
+  exit 1
+fi
 if [ ! -e "$dest" ]; then
   echo "Nada a remover em $dest. Se você colou o trecho num gerenciador (husky, lefthook), apague as linhas com '$MARKER'."
   exit 0

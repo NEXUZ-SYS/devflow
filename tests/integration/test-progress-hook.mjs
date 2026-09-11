@@ -205,7 +205,7 @@ describe("instalador de git hook (D12)", () => {
     assert.equal(r.status, 1);
     assert.match(readFileSync(hook, "utf8"), /FOREIGN/);
     assert.match(r.stderr, /existing/);
-    assert.match(r.stderr, /right after its #! line/);
+    assert.match(r.stderr, /logo após sua linha #!/);
     writeFileSync(hook, readFileSync(hook, "utf8").replace("#!/bin/sh\n", `#!/bin/sh\n${snippet(r.stderr)}`));
     const h = commit(d, "a.txt", "feat: a");
     assert.equal(events(d).find((e) => e.ev === "observed")?.hash, h);
@@ -293,5 +293,68 @@ describe("instalador de git hook (D12)", () => {
     writeFileSync(join(d, ".git/hooks/post-commit"), "#!/bin/sh\n");
     assert.equal(spawnSync("bash", [UNINSTALL, d, "post-commit", MARKER], { env: ENV, encoding: "utf8" }).status, 1);
     assert.ok(existsSync(join(d, ".git/hooks/post-commit")), "hook alheio fica");
+  });
+
+  // Correção — rodada 1 (achados 1-5 da revisão)
+
+  it("segundo install com fonte diferente não destrói o .devflow-bak do primeiro", () => {
+    const d = repo();
+    const hook = join(d, ".git/hooks/post-commit");
+    writeFileSync(hook, `#!/bin/sh\n# ${MARKER}\necho USER-LOGIC >/dev/null\n`); chmodSync(hook, 0o755);
+    assert.equal(install(d, "post-commit").status, 0);
+    const bak = `${hook}.devflow-bak`;
+    const original = readFileSync(bak, "utf8");
+    assert.match(original, /USER-LOGIC/);
+    const src2 = join(mkdtempSync(join(tmpdir(), "ph-src2-")), "hook2.sh");
+    writeFileSync(src2, `#!/bin/sh\n# ${MARKER}\necho NEW-VERSION\nexit 0\n`);
+    assert.equal(install(d, "post-commit", ENV, src2).status, 0);
+    assert.equal(readFileSync(bak, "utf8"), original, "o backup original não pode ser sobrescrito");
+    assert.match(readFileSync(bak, "utf8"), /USER-LOGIC/, "conteúdo original do usuário continua recuperável");
+  });
+
+  it("hook symlink para fora do repo: install recusa (sai 1) e uninstall também recusa, sem escrever no alvo", () => {
+    const d = repo();
+    const hook = join(d, ".git/hooks/post-commit");
+    const fora = mkdtempSync(join(tmpdir(), "ph-symhook-"));
+    const alvo = join(fora, "real-hook.sh");
+    const conteudoOriginal = `#!/bin/sh\n# ${MARKER}\necho REAL >/dev/null\n`;
+    writeFileSync(alvo, conteudoOriginal); chmodSync(alvo, 0o755);
+    symlinkSync(alvo, hook);
+    const r = install(d, "post-commit");
+    assert.equal(r.status, 1);
+    assert.equal(readFileSync(alvo, "utf8"), conteudoOriginal, "alvo externo intacto após o install");
+    const ru = spawnSync("bash", [UNINSTALL, d, "post-commit", MARKER], { env: ENV, encoding: "utf8" });
+    assert.equal(ru.status, 1);
+    assert.equal(readFileSync(alvo, "utf8"), conteudoOriginal, "alvo externo intacto após o uninstall");
+  });
+
+  it("cada nome de config do lefthook faz o install sair 3", () => {
+    for (const rel of [".config/lefthook.toml", ".config/lefthook.json", "lefthook-local.yaml", ".lefthook-local.yml"]) {
+      const d = repo();
+      const slash = rel.lastIndexOf("/");
+      if (slash !== -1) mkdirSync(join(d, rel.slice(0, slash)), { recursive: true });
+      writeFileSync(join(d, rel), "post-commit:\n  commands: {}\n");
+      const r = install(d, "post-commit");
+      assert.equal(r.status, 3, `esperava sair 3 para ${rel}`);
+      assert.equal(existsSync(join(d, ".git/hooks/post-commit")), false, `não deve gravar para ${rel}`);
+    }
+  });
+
+  it("diretório .git sem permissão de escrita faz o install sair 2, não 1", { skip: process.getuid?.() === 0 }, () => {
+    const d = repo();
+    chmodSync(join(d, ".git"), 0o500);
+    try {
+      const r = install(d, "post-commit");
+      assert.equal(r.status, 2);
+    } finally {
+      chmodSync(join(d, ".git"), 0o700);
+    }
+  });
+
+  it("mensagem nova do instalador está em pt-BR; a que cita existing continua em inglês", () => {
+    const d = repo({ hooksPath: ".husky/_" });
+    const r = install(d, "post-commit");
+    assert.equal(r.status, 3);
+    assert.match(r.stderr, /não vou escrever/);
   });
 });
