@@ -46,14 +46,24 @@ const QUOTED_KEY_RE = /^("[^"]*"|'[^']*')\s*:/;
 // não uma mais estrita — senão uma duplicata sem espaço depois do ':'
 // (ex.: "required:false") passa aqui mas ainda é vista como chave pelo
 // parser, que fica com a última em silêncio.
+//
+// Rodada 3: a rodada 2 só barrava TAB, mas \s casa muito mais do que isso
+// (NBSP, vertical tab, form feed, espaços Unicode como o ideográfico) — o
+// `indentOf` do parser só conta espaço ASCII, então qualquer um desses
+// caracteres reproduz o mesmo furo. Por isso linhas não vazias/comentário
+// exigem prefixo de espaço 100% ASCII; qualquer outro caractere falha. BOM
+// (U+FEFF) no início do ARQUIVO é válido — é removido antes de tudo, só
+// para esta checagem, sem alterar o texto passado ao parseYaml.
 function checkRawKeys(text) {
-  const lines = String(text).split(/\r?\n/);
+  const source = String(text);
+  const withoutBom = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
+  const lines = withoutBom.split(/\r?\n/);
   const stack = []; // pilha por indentação: { indent, keys: Set<chave nua> }
   for (let ln = 0; ln < lines.length; ln++) {
     const raw = lines[ln];
-    if (raw.trim() === "" || /^\s*#/.test(raw)) continue;
+    if (/^ *$/.test(raw) || /^ *#/.test(raw)) continue; // vazia/comentário: só espaço ASCII antes
     const leadWs = raw.match(/^\s*/)[0];
-    if (leadWs.includes("\t")) throw new Error(`mapa: indentação com tab não é suportada (linha ${ln + 1})`);
+    if (!/^ *$/.test(leadWs)) throw new Error(`mapa: indentação com tab ou espaço não-ASCII não é suportada (linha ${ln + 1})`);
     const indent = leadWs.length;
     const trimmed = raw.slice(indent);
     if (trimmed.startsWith("-")) continue; // item de lista não é chave

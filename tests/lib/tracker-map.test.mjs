@@ -97,3 +97,27 @@ test("achado 2 (rodada 2): valor com ':' não é confundido com chave (só a par
   const text = "adapter: fake\nurl: \"http://x:8069\"\nx: 'a: b'\nfields: {}\n";
   assert.ok(loadMap(text));
 });
+
+// --- Correcao - rodada 3 (mesma classe do achado 2: outros espacos em branco nao-ASCII) ---
+// Usa escapes   / \v / \f / 　 / ﻿ em vez de bytes literais no
+// arquivo-fonte, para nao depender de caracteres invisiveis no source.
+
+test("achado 2 rodada 3: espaco em branco nao-ASCII na indentacao falha (NBSP, VT, FF, ideografico)", () => {
+  const base = "adapter: fake\nfields:\n  branch:\n    field: x_branch\n";
+  const casos = {
+    NBSP: "    ",
+    "vertical tab": "\v",
+    "form feed": "\f",
+    ideografico: "　",
+  };
+  for (const [nome, ws] of Object.entries(casos)) {
+    assert.throws(() => loadMap(base + ws + "required: true\n"), /tab|espa/, `deveria falhar com ${nome} na indentacao`);
+  }
+});
+
+test("achado 2 rodada 3: mapa salvo com BOM continua carregando", () => {
+  const text = "﻿adapter: fake\nfields:\n  branch:\n    field: x_branch\n    required: true\n";
+  const m = loadMap(text);
+  assert.equal(m.adapter, "fake");
+  assert.equal(m.fields.branch.required, true);
+});
