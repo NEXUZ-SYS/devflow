@@ -29,15 +29,15 @@ MARKER="${4:-devflow:mempalace-automine}"
 [ -f "$SOURCE" ] || { echo "Source hook script not found: $SOURCE" >&2; exit 2; }
 case "$HOOK" in
   post-merge|post-commit|post-rewrite) ;;
-  *) echo "Unsupported hook: $HOOK" >&2; exit 2 ;;
+  *) echo "Hook não suportado: $HOOK" >&2; exit 2 ;;
 esac
-grep -qF -- "$MARKER" "$SOURCE" || { echo "Source hook script lacks the marker '$MARKER': $SOURCE" >&2; exit 2; }
+grep -qF -- "$MARKER" "$SOURCE" || { echo "Script de hook fonte não contém o marcador '$MARKER': $SOURCE" >&2; exit 2; }
 
 common_dir=$(git -C "$TARGET" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
   || { echo "Not a git repository: $TARGET" >&2; exit 1; }
 # git < 2.31 ecoa a flag desconhecida em vez de um caminho absoluto de uma linha.
 case "$common_dir" in *$'\n'*) common_dir="" ;; esac
-case "$common_dir" in /*|[A-Za-z]:/*) ;; *) echo "git >= 2.31 is required (rev-parse --path-format)" >&2; exit 2 ;; esac
+case "$common_dir" in /*|[A-Za-z]:/*) ;; *) echo "É necessário git >= 2.31 (rev-parse --path-format)" >&2; exit 2 ;; esac
 
 # Erro de ambiente (permissão negada etc.) é uso inválido do ponto de vista do
 # instalador — sai 2, nunca 1 (1 é reservado a "hook alheio").
@@ -95,7 +95,7 @@ chain_ref="devflow-hooks/$HOOK"
 mkdir -p "$common_dir/hooks" 2>/dev/null || { echo "Erro: não foi possível criar $common_dir/hooks (permissão negada?)" >&2; exit 2; }
 if [ -e "$dest" ]; then
   if grep -qF -- "$chain_ref" "$dest" 2>/dev/null; then
-    echo "✓ DevFlow $HOOK is already chained in an existing hook: $dest"
+    echo "✓ DevFlow $HOOK já está encadeado num hook existente: $dest"
     exit 0
   fi
   if ! cmp -s "$dest" "$SOURCE" && ! grep -qF -- "$MARKER" "$dest" 2>/dev/null; then
@@ -129,4 +129,4 @@ if [ -e "$dest" ] && ! cmp -s "$dest" "$SOURCE"; then
 fi
 cp "$SOURCE" "$dest" 2>/dev/null || { echo "Erro: não foi possível instalar em $dest (permissão negada?)" >&2; exit 2; }
 chmod +x "$dest" 2>/dev/null || { echo "Erro: não foi possível tornar $dest executável (permissão negada?)" >&2; exit 2; }
-echo "✓ Installed DevFlow $HOOK hook: $dest"
+echo "✓ Hook $HOOK do DevFlow instalado: $dest"

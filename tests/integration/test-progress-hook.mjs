@@ -3,7 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, appendFileSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, appendFileSync, symlinkSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, relative } from "node:path";
 import { contextPaths } from "../../scripts/lib/context-paths.mjs";
@@ -227,7 +227,7 @@ describe("instalador de git hook (D12)", () => {
     appendFileSync(hook, snippet(install(d, "post-commit").stderr));
     const r = install(d, "post-commit");
     assert.equal(r.status, 0);
-    assert.match(r.stdout, /already chained/);
+    assert.match(r.stdout, /já está encadeado/);
     assert.match(readFileSync(hook, "utf8"), /USER-LOGIC/);
   });
 
@@ -356,5 +356,56 @@ describe("instalador de git hook (D12)", () => {
     const r = install(d, "post-commit");
     assert.equal(r.status, 3);
     assert.match(r.stderr, /não vou escrever/);
+  });
+
+  // Correção — rodada 2 (achados 1-3 da re-revisão)
+
+  it("uninstall com dest symlink: sai 1 e a cópia estável continua intacta, sem nada removido antes", () => {
+    const d = repo(); installBoth(d);
+    const stable = join(d, ".git/devflow-hooks/post-commit");
+    const stableAntes = readFileSync(stable, "utf8");
+    const hook = join(d, ".git/hooks/post-commit");
+    unlinkSync(hook);
+    const fora = mkdtempSync(join(tmpdir(), "ph-symhook2-"));
+    const alvo = join(fora, "real-hook.sh");
+    const conteudoOriginal = "#!/bin/sh\necho REAL >/dev/null\n";
+    writeFileSync(alvo, conteudoOriginal); chmodSync(alvo, 0o755);
+    symlinkSync(alvo, hook);
+    const r = spawnSync("bash", [UNINSTALL, d, "post-commit", MARKER], { env: ENV, encoding: "utf8" });
+    assert.equal(r.status, 1);
+    assert.ok(existsSync(stable), "cópia estável do DevFlow continua existindo");
+    assert.equal(readFileSync(stable, "utf8"), stableAntes, "cópia estável byte-idêntica (não foi tocada)");
+    assert.equal(readFileSync(alvo, "utf8"), conteudoOriginal, "alvo externo do symlink intacto");
+  });
+
+  it("mensagem traduzida (já está encadeado) aparece em pt-BR; a linha com existing continua em inglês", () => {
+    const chained = repo();
+    const hookChained = join(chained, ".git/hooks/post-commit");
+    writeFileSync(hookChained, "#!/bin/sh\necho USER-LOGIC >/dev/null\n"); chmodSync(hookChained, 0o755);
+    appendFileSync(hookChained, snippet(install(chained, "post-commit").stderr));
+    const rChained = install(chained, "post-commit");
+    assert.equal(rChained.status, 0);
+    assert.match(rChained.stdout, /já está encadeado/);
+
+    const foreign = repo();
+    const hookForeign = join(foreign, ".git/hooks/post-commit");
+    writeFileSync(hookForeign, "#!/bin/sh\necho FOREIGN >/dev/null\nexit 0\n"); chmodSync(hookForeign, 0o755);
+    const rForeign = install(foreign, "post-commit");
+    assert.equal(rForeign.status, 1);
+    assert.match(rForeign.stderr, /existing/);
+  });
+
+  // Reprodutível sem root: .git/hooks fica sem permissão de escrita (owner precisa de
+  // write no diretório-pai para o rm funcionar; leitura/execução continuam liberadas).
+  it("erro de I/O no uninstall (rm sem permissão) sai 2, não 1", { skip: process.getuid?.() === 0 }, () => {
+    const d = repo(); installBoth(d);
+    const hooksDir = join(d, ".git/hooks");
+    chmodSync(hooksDir, 0o500);
+    try {
+      const r = spawnSync("bash", [UNINSTALL, d, "post-commit", MARKER], { env: ENV, encoding: "utf8" });
+      assert.equal(r.status, 2);
+    } finally {
+      chmodSync(hooksDir, 0o700);
+    }
   });
 });
