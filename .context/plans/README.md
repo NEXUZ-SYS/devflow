@@ -31,9 +31,10 @@ This directory contains plans for coordinating work across documentation and pla
 26. [Standards Default Enforcement](./standards-default-enforcement.md)
 27. [Standards Materialize On Init](./standards-materialize-on-init.md)
 28. [Suggest Bump Postmerge Base](./suggest-bump-postmerge-base.md)
-29. [Verify Signal Pipeline](./verify-signal-pipeline.md)
-30. [Version Scoped Stacks Standards](./version-scoped-stacks-standards.md)
-31. [Workflow Resume Session](./workflow-resume-session.md)
+29. [Traceability Progress Integration](./traceability-progress-integration.md)
+30. [Verify Signal Pipeline](./verify-signal-pipeline.md)
+31. [Version Scoped Stacks Standards](./version-scoped-stacks-standards.md)
+32. [Workflow Resume Session](./workflow-resume-session.md)
 
 ## How To Create Or Update Plans
 - Run "dotcontext plan <name>" to scaffold a new plan template.

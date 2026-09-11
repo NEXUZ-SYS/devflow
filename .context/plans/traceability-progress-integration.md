@@ -3,7 +3,7 @@ type: plan
 name: Rastreabilidade de execução com tracker externo
 description: Todo commit num projeto com o tracker ligado vira um Progresso rastreável até a tarefa, a sprint e os ancestrais num tracker externo, via porta MCP + Skill (ADR-015), sem bloquear o commit e sem escrever no tracker sem aprovação.
 planSlug: traceability-progress-integration
-summary: "Porta de tracker MCP + Skill (ADR-015). Núcleo vendor-neutral valida por schema o contrato de 4 operações (describe, resolve, create_anchor, push). Ledger append-only em .context/runtime/progress/, fora do git, alimentado por shim post-commit + post-rewrite: amend e rebase não duplicam registro remoto. Aprovação e impressão digital viram eventos no ledger (described → approved → escrita), então nada é registrado como escrita sem aprovação do mesmo plano. Servidor MCP escolhido explicitamente; cronômetro opt-in. Fase 1 (tasks 1-15) é núcleo testável sem ERP; fase 2 (tasks 16-18) é o adaptador Odoo 17 e spikes em cópia de teste. 18 tasks, 17 test-first e 1 spike manual."
+summary: "Porta de tracker MCP + Skill (ADR-015 v1.1.0). Núcleo vendor-neutral valida por schema o contrato de 4 operações (describe, resolve, create_anchor, push). Ledger append-only em .context/runtime/progress/ da árvore principal, fora do git e contido (sem symlink, sob a raiz, recusa se versionado), alimentado por shim post-commit + post-rewrite instalado só em .git/hooks (D12). Aprovação e impressão digital viram eventos amarrados a servidor e banco, frescos e de uso único; o approve emite uma permissão e um hook PreToolUse nega a escrita no servidor do tracker sem ela (D11). On-finish antes do merge (D13); cronômetro opt-in com gate por env (D14). Fase 1 (tasks 1-16) é núcleo testável sem ERP; fase 2 (tasks 17-19) é o adaptador Odoo 17 e spikes em cópia de teste. 19 tasks, 18 test-first e 1 spike manual; código das 19 tasks validado em sandbox (483 testes + regressão do auto-mine) depois de três rodadas de revisão (revisão, re-revisão e confirmação), com as PoCs dos revisores convertidas em testes."
 agents:
   - type: "backend-specialist"
     role: "Libs do Progresso, CLI, protocolo de sync, doctor, registro de hashes e mapa do Odoo"
@@ -34,7 +34,7 @@ phases:
     deliverables:
       - "docs/superpowers/specs/2026-09-10-traceability-progress-integration-design.md"
       - "docs/superpowers/plans/2026-09-10-traceability-progress-integration.md"
-      - ".context/engineering/adrs/015-tracker-mcp-skill-port-v1.0.0.md"
+      - ".context/engineering/adrs/015-tracker-mcp-skill-port-v1.1.0.md"
       - "18 tasks: 17 test-first e 1 spike manual; sem placeholder proibido"
     steps:
       - order: 1
@@ -91,38 +91,39 @@ phases:
     name: "Execution"
     prevc: "E"
     required_sensors: ["lint", "unit"]
-    summary: "Implementar as 18 tasks em ordem, RED-GREEN-REFACTOR, um commit por task. A Task 18 depende da cópia de teste do Odoo 17 fornecida pelo operador."
+    summary: "Implementar as 19 tasks em ordem (cadeia blocked_by no plano), RED-GREEN-REFACTOR, um commit por task, por pathspec. A Task 19 depende da cópia de teste do Odoo 17 fornecida pelo operador."
     deliverables:
-      - "scripts/lib/progress-{ledger,classify,timing,contract,git,sync}.mjs e scripts/lib/tracker-map.mjs"
-      - "scripts/progress-cli.mjs e scripts/tracker-fake.mjs"
-      - "assets/tracker/hooks/devflow-progress-hook.sh; install-git-hook.sh generalizado; uninstall-git-hook.sh"
-      - "readTracker() no parser único; chaves progress e tracker no context-paths"
-      - "checks tracker-mcp e tracker-hook; git-hooks lendo core.hooksPath"
+      - "scripts/lib/progress-{fs,ledger,classify,timing,contract,git,local,sync}.mjs, tracker-map.mjs, tracker-gate.mjs, workflow-autonomy.mjs, mcp-config.mjs"
+      - "scripts/progress-cli.mjs, scripts/tracker-gate.mjs e scripts/tracker-fake.mjs"
+      - "assets/tracker/hooks/devflow-progress-hook.sh; install-git-hook.sh com a política D12; uninstall-git-hook.sh"
+      - "hooks/tracker-write-gate (PreToolUse mcp__.*) e hooks/progress-lib.sh"
+      - "readTracker() e readProtectedBranches() no parser único; chaves progress e tracker no context-paths"
+      - "checks tracker-mcp e tracker-hook; git-hooks pela política D12"
       - "skills progress-ops, tracker-sync, tracker-fake, tracker-odoo; comando devflow-progress"
-      - "assets/tracker/odoo.map.yaml validado contra o schema real"
+      - "assets/tracker/odoo.map.yaml (com a política do gate) validado contra o schema real"
     steps:
       - order: 1
-        description: "Tasks 1-6: config, ledger, classificação, cronômetro, contrato e fatos do git"
+        description: "Tasks 1-6: config, contenção + ledger, classificação, cronômetro, contrato + mapa, fatos do git em lote"
         assignee: "backend-specialist"
         deliverables:
-          - "libs puras com guard de fornecedor e de pureza"
+          - "libs puras com guard de fornecedor e de pureza; PoC de symlink da fase R reproduzida e barrada"
       - order: 2
-        description: "Task 7: shim post-commit/post-rewrite e instalador com --git-path hooks"
+        description: "Task 7: shim post-commit/post-rewrite e instalador só em .git/hooks (trecho impresso sob core.hooksPath)"
         assignee: "devops-specialist"
         deliverables:
-          - "amend e rebase provados sem duplicata; regressão do auto-mine verde"
+          - "amend, rebase, squash, merge pós-conflito e worktree provados; regressão do auto-mine verde"
       - order: 3
-        description: "Tasks 8-11: CLI, protocolo de sync, adaptador falso com e2e e hooks do plugin"
+        description: "Tasks 8-12: CLI, protocolo de sync, gate PreToolUse, adaptador falso com e2e e hooks do plugin"
         assignee: "backend-specialist"
         deliverables:
-          - "ciclo completo e2e sem duplicata; fail-closed por impressão digital"
+          - "ciclo completo e2e sem duplicata; aprovação de uso único; gate nega escrita sem permissão"
       - order: 4
-        description: "Tasks 12-15: doctor, registro de hashes, skills, comando e fiação nos fluxos"
+        description: "Tasks 13-16: doctor, registro de hashes, skills, comando e fiação (on-finish antes do merge)"
         assignee: "feature-developer"
         deliverables:
-          - "guards de menu e de manifesto verdes"
+          - "guards de menu e de manifesto verdes; §4.8 executada de verdade no e2e"
       - order: 5
-        description: "Tasks 16-18: mapa do Odoo 17, skill tracker-odoo e spikes em cópia de teste"
+        description: "Tasks 17-19: mapa do Odoo 17, skill tracker-odoo e spikes em cópia de teste (inclui o gate numa sessão real)"
         assignee: "backend-specialist"
         deliverables:
           - "resultado dos spikes registrado na spec"
@@ -182,7 +183,7 @@ lastUpdated: "2026-09-11T12:19:36.113Z"
 
 > **Plano detalhado (fonte da verdade para execução):** `docs/superpowers/plans/2026-09-10-traceability-progress-integration.md`
 > **Spec:** `docs/superpowers/specs/2026-09-10-traceability-progress-integration-design.md`
-> **Decisão:** ADR-015 (`.context/engineering/adrs/015-tracker-mcp-skill-port-v1.0.0.md`, `status: Proposto`)
+> **Decisão:** ADR-015 (`.context/engineering/adrs/015-tracker-mcp-skill-port-v1.1.0.md`, `status: Proposto`)
 
 ## Task Snapshot
 
