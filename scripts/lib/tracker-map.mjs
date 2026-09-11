@@ -23,26 +23,49 @@ function normalizeDeep(v) {
   return normalizeYamlLeaf(v);
 }
 
+// Mesma regra de chave nua do parser real (scripts/lib/frontmatter.mjs,
+// parseBlock: /^\s*([A-Za-z_][\w-]*)\s*:\s*(.*)$/) — sem tocar nesse arquivo
+// (parser único, ADR-011). Aplicada aqui já sobre a linha SEM indentação
+// (o indent é medido à parte), por isso sem o `^\s*` do original. Não exige
+// espaço nem fim de linha depois do ':' — "required:false" É uma chave para
+// o parser, e precisa ser uma chave aqui também (achado da fase R, rodada 2).
+const BARE_KEY_RE = /^([A-Za-z_][\w-]*)\s*:/;
+const QUOTED_KEY_RE = /^("[^"]*"|'[^']*')\s*:/;
+
 // Conferência sobre o TEXTO CRU, sem tocar em frontmatter.mjs (parser único,
 // ADR-011). O parser de linha do frontmatter só reconhece chave "nua"
 // (^[A-Za-z_]...); uma chave entre aspas não casa e a linha inteira some em
 // silêncio, e chave repetida no mesmo nível simplesmente sobrescreve (achado
 // da fase R). Os dois casos precisam falhar fechado antes do parse.
+//
+// Rodada 2: o parser mede indentação só por espaço (frontmatter.mjs:
+// indentOf, /^( *)/) — uma linha indentada por TAB conta como indentação 0
+// ali e "sobe" para a raiz em silêncio, dessincronizando esta checagem do
+// parser real. Falha fechado em vez de arriscar esse falso-negativo. E a
+// checagem de chave aqui precisa ser EXATAMENTE a do parser (BARE_KEY_RE),
+// não uma mais estrita — senão uma duplicata sem espaço depois do ':'
+// (ex.: "required:false") passa aqui mas ainda é vista como chave pelo
+// parser, que fica com a última em silêncio.
 function checkRawKeys(text) {
   const lines = String(text).split(/\r?\n/);
   const stack = []; // pilha por indentação: { indent, keys: Set<chave nua> }
   for (let ln = 0; ln < lines.length; ln++) {
     const raw = lines[ln];
     if (raw.trim() === "" || /^\s*#/.test(raw)) continue;
-    const indent = raw.match(/^ */)[0].length;
+    const leadWs = raw.match(/^\s*/)[0];
+    if (leadWs.includes("\t")) throw new Error(`mapa: indentação com tab não é suportada (linha ${ln + 1})`);
+    const indent = leadWs.length;
     const trimmed = raw.slice(indent);
     if (trimmed.startsWith("-")) continue; // item de lista não é chave
-    const km = trimmed.match(/^("[^"]*"|'[^']*'|[^\s:'"][^:]*?)\s*:(\s|$)/);
+
+    // Só a parte ANTES do primeiro ':' da linha é candidata a chave — um
+    // valor como url: "http://x:8069" ou x: 'a: b' não é afetado, porque o
+    // casamento é ancorado no início da linha e para no primeiro ':'.
+    if (QUOTED_KEY_RE.test(trimmed)) throw new Error(`mapa: chave entre aspas não é suportada (linha ${ln + 1})`);
+    const km = trimmed.match(BARE_KEY_RE);
     if (!km) continue;
     const rawKey = km[1];
-    if (rawKey.startsWith('"') || rawKey.startsWith("'")) {
-      throw new Error(`mapa: chave entre aspas não é suportada (linha ${ln + 1})`);
-    }
+
     while (stack.length && stack[stack.length - 1].indent > indent) stack.pop();
     if (!stack.length || stack[stack.length - 1].indent < indent) stack.push({ indent, keys: new Set() });
     const top = stack[stack.length - 1];

@@ -80,3 +80,20 @@ test("achado de segurança: gate.allowTools só aceita ferramentas de leitura", 
   assert.throws(() => loadMap("adapter: fake\nfields: {}\ngate:\n  allowTools:\n    - delete_record\n"), /leitura/);
   assert.ok(loadMap("adapter: fake\nfields: {}\ngate:\n  allowTools:\n    - search_records\n"));
 });
+
+// --- Correção — rodada 2 (furo no achado 2 + achado 3 do re-revisor) ---
+
+test("achado 2 (rodada 2): tab na indentação de um campo falha em vez de desincronizar do parser", () => {
+  const tabbed = "adapter: fake\nfields:\n  branch:\n    field: x_branch\n\trequired: true\n";
+  assert.throws(() => loadMap(tabbed), /tab/);
+});
+
+test("achado 2 (rodada 2): campo duplicado sem espaço depois do ':' falha (mesma regra de chave do parser)", () => {
+  const dup = "adapter: fake\nfields:\n  branch:\n    field: x_branch\n    required: true\n    required:false\n";
+  assert.throws(() => loadMap(dup), /duplicada/);
+});
+
+test("achado 2 (rodada 2): valor com ':' não é confundido com chave (só a parte antes do primeiro ':' conta)", () => {
+  const text = "adapter: fake\nurl: \"http://x:8069\"\nx: 'a: b'\nfields: {}\n";
+  assert.ok(loadMap(text));
+});

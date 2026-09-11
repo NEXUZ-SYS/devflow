@@ -10,6 +10,12 @@ export const CANON = new Set(["title", "path", "project", "state", "type", "size
 
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_.]{0,80}$/;
 const ROLE_RE = /^[a-z_]{1,40}$/;
+// __proto__/constructor/prototype casam com ROLE_RE (e, em tese, com o
+// charset de CANON) mas não podem virar chave de objeto vindo de JSON.parse
+// do adaptador (achado de segurança da fase R, rodada 2).
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const isRole = (k) => ROLE_RE.test(k) && !FORBIDDEN_KEYS.has(k);
+const isCanon = (k) => CANON.has(k) && !FORBIDDEN_KEYS.has(k);
 const MISSING_RE = new RegExp(`^(?:${[...CANON].join("|")}) → [A-Za-z_][A-Za-z0-9_.]{0,80}$`);
 const MAX_STR = 500;
 const MAX_ITEMS = 500;
@@ -73,8 +79,8 @@ export function validateResult(op, r, { planKeys } = {}) {
     }
     // resolved e models são obrigatórios (achado da fase R): a tela de
     // aprovação precisa do modelo e dos campos exatos, nunca de null.
-    if (!nameMap(r.resolved, (k) => CANON.has(k))) fail(op, "resolved é obrigatório e deve mapear campo canônico → nome de campo");
-    if (!nameMap(r.models, (k) => ROLE_RE.test(k))) fail(op, "models é obrigatório e deve mapear papel → nome de modelo");
+    if (!nameMap(r.resolved, isCanon)) fail(op, "resolved é obrigatório e deve mapear campo canônico → nome de campo");
+    if (!nameMap(r.models, isRole)) fail(op, "models é obrigatório e deve mapear papel → nome de modelo");
   } else if (op === "resolve" || op === "create_anchor") {
     if (typeof r.branch !== "string" || !BRANCH_RE.test(r.branch)) fail(op, "branch ausente ou fora do charset");
     if (op === "create_anchor" || r.anchor !== null) checkAnchor(op, r.anchor);

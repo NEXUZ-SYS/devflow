@@ -87,6 +87,18 @@ test("achado 3b: chave fora do contrato falha na raiz, em session/capabilities, 
   assert.throws(() => validateResult("push", { op: "push", results: [{ key: "commit:a", remote_ref: "fake:record:1", nota: "x" }] }, { planKeys }), /results\[0\]/);
 });
 
+test("achado 3 (rodada 2): models não aceita __proto__ nem constructor como papel, mesmo montado via JSON.parse", () => {
+  // JSON.parse('{"__proto__":"task"}') cria uma propriedade PRÓPRIA literal
+  // "__proto__" (não altera o protótipo) — diferente de { __proto__: "x" }
+  // em sintaxe de objeto, que o motor descarta em silêncio. É assim que o
+  // adaptador (JSON vindo do LLM) entregaria isso de verdade.
+  const modelsWithProto = JSON.parse('{"__proto__":"task"}');
+  assert.deepEqual(Object.keys(modelsWithProto), ["__proto__"], "pré-condição: precisa ser propriedade própria");
+  assert.throws(() => validateResult("describe", { ...DESCRIBE, models: modelsWithProto }), /models/);
+  const modelsWithCtor = JSON.parse('{"constructor":"task"}');
+  assert.throws(() => validateResult("describe", { ...DESCRIBE, models: modelsWithCtor }), /models/);
+});
+
 test("achado 3: os resultados válidos do brief continuam passando", () => {
   assert.equal(validateResult("describe", DESCRIBE), DESCRIBE);
   assert.ok(validateResult("resolve", { op: "resolve", branch: "feat/x", anchor: null }));
