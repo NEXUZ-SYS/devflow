@@ -28,43 +28,68 @@ const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_.]{0,80}$/;
 const HOMES = new Set(["timesheet", "chatter"]);
 
+// `RegExp.test` converte o argumento em string antes de casar (undefined→"undefined",
+// null→"null", [x]→String(x)): sem checar o tipo ANTES, um campo ausente ou um array de
+// um elemento pode colar num regex feito só de letras. Todo campo passa por aqui primeiro.
+const str = (re) => (v) => typeof v === "string" && re.test(v);
+
 const text = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
-const optBranch = (v) => v == null || (typeof v === "string" && BRANCH_RE.test(v));
+const optBranch = (v) => v == null || str(BRANCH_RE)(v);
 const optSeconds = (v) => v == null || (Number.isFinite(v) && v >= 0 && v <= 1e7);
 const nameMap = (v) => v == null || (typeof v === "object" && !Array.isArray(v) && Object.keys(v).length <= 40
   && Object.entries(v).every(([k, x]) => NAME_RE.test(k) && typeof x === "string" && NAME_RE.test(x)));
-const entry = (e) => ID_RE.test(e.id) && text(e.title, 200)
+const entry = (e) => str(ID_RE)(e.id) && text(e.title, 200)
   && (e.body == null || (typeof e.body === "string" && e.body.length <= 4000)) && optBranch(e.branch);
 
 // Destino aprovado por branch: URI da tarefa já ancorada, ou null (será criada no lote).
+// `b` já é string (chave de objeto); `w` precisa do tipo checado antes do regex.
 const targetsOk = (t) => t == null || (typeof t === "object" && !Array.isArray(t) && Object.keys(t).length <= 100
-  && Object.entries(t).every(([b, w]) => BRANCH_RE.test(b) && (w === null || URI_RE.test(String(w)))));
+  && Object.entries(t).every(([b, w]) => BRANCH_RE.test(b) && (w === null || str(URI_RE)(w))));
 
 const SCHEMA = {
-  observed: (e) => HASH_RE.test(e.hash) && optBranch(e.branch),
-  rewritten: (e) => HASH_RE.test(e.from) && HASH_RE.test(e.to) && (e.cmd == null || ["amend", "rebase", "other"].includes(e.cmd)),
-  enrich: (e) => HASH_RE.test(e.hash) && optBranch(e.branch) && WORKFLOW_RE.test(e.workflow) && PHASES.has(e.phase)
-    && (e.scale == null || SCALES.has(e.scale)) && (e.contract == null || CONTRACT_RE.test(e.contract)),
+  observed: (e) => str(HASH_RE)(e.hash) && optBranch(e.branch),
+  rewritten: (e) => str(HASH_RE)(e.from) && str(HASH_RE)(e.to) && (e.cmd == null || ["amend", "rebase", "other"].includes(e.cmd)),
+  enrich: (e) => str(HASH_RE)(e.hash) && optBranch(e.branch) && str(WORKFLOW_RE)(e.workflow) && PHASES.has(e.phase)
+    && (e.scale == null || SCALES.has(e.scale)) && (e.contract == null || str(CONTRACT_RE)(e.contract)),
   note: entry,
   milestone: entry,
   daily: entry,
-  time: (e) => KEY_RE.test(e.key) && optSeconds(e.agent_active_s) && optSeconds(e.elapsed_net_s)
+  time: (e) => str(KEY_RE)(e.key) && optSeconds(e.agent_active_s) && optSeconds(e.elapsed_net_s)
     && (e.confirmed_h == null || (Number.isFinite(e.confirmed_h) && e.confirmed_h >= 0 && e.confirmed_h <= 24)),
-  described: (e) => PLAN_RE.test(e.planId) && SERVER_RE.test(e.mcpServer) && DB_RE.test(e.database)
+  described: (e) => str(PLAN_RE)(e.planId) && str(SERVER_RE)(e.mcpServer) && str(DB_RE)(e.database)
     && HOMES.has(e.progressHome) && nameMap(e.resolved) && nameMap(e.models),
-  approved: (e) => PLAN_RE.test(e.planId) && SERVER_RE.test(e.mcpServer) && DB_RE.test(e.database)
-    && Array.isArray(e.keys) && e.keys.length <= 500 && e.keys.every((k) => KEY_RE.test(k)) && targetsOk(e.targets),
-  anchor_pending: (e) => PLAN_RE.test(e.planId) && BRANCH_RE.test(e.branch),
-  anchor_created: (e) => PLAN_RE.test(e.planId) && BRANCH_RE.test(e.branch) && URI_RE.test(e.work_item),
-  synced: (e) => KEY_RE.test(e.key) && URI_RE.test(e.remote_ref) && PLAN_RE.test(e.planId),
-  failed: (e) => KEY_RE.test(e.key) && text(e.error, 500) && PLAN_RE.test(e.planId),
-  orphaned: (e) => KEY_RE.test(e.key),
+  approved: (e) => str(PLAN_RE)(e.planId) && str(SERVER_RE)(e.mcpServer) && str(DB_RE)(e.database)
+    && Array.isArray(e.keys) && e.keys.length <= 500 && e.keys.every(str(KEY_RE)) && targetsOk(e.targets),
+  anchor_pending: (e) => str(PLAN_RE)(e.planId) && str(BRANCH_RE)(e.branch),
+  anchor_created: (e) => str(PLAN_RE)(e.planId) && str(BRANCH_RE)(e.branch) && str(URI_RE)(e.work_item),
+  synced: (e) => str(KEY_RE)(e.key) && str(URI_RE)(e.remote_ref) && str(PLAN_RE)(e.planId),
+  failed: (e) => str(KEY_RE)(e.key) && text(e.error, 500) && str(PLAN_RE)(e.planId),
+  orphaned: (e) => str(KEY_RE)(e.key),
 };
 export const EVENT_KINDS = new Set(Object.keys(SCHEMA));
 
+// Campos que cada `ev` conhece — exatamente os que o SCHEMA acima referencia — mais
+// `ev`/`ts` (universais). Fecha o objeto de evento: nada além disso sobrevive.
+const FIELDS = {
+  observed: ["hash", "branch"],
+  rewritten: ["from", "to", "cmd"],
+  enrich: ["hash", "branch", "workflow", "phase", "scale", "contract"],
+  note: ["id", "title", "body", "branch"],
+  milestone: ["id", "title", "body", "branch"],
+  daily: ["id", "title", "body", "branch"],
+  time: ["key", "agent_active_s", "elapsed_net_s", "confirmed_h"],
+  described: ["planId", "mcpServer", "database", "progressHome", "resolved", "models"],
+  approved: ["planId", "mcpServer", "database", "keys", "targets"],
+  anchor_pending: ["planId", "branch"],
+  anchor_created: ["planId", "branch", "work_item"],
+  synced: ["key", "remote_ref", "planId"],
+  failed: ["key", "error", "planId"],
+  orphaned: ["key"],
+};
+
 export function validateEvent(e) {
   if (!e || typeof e !== "object" || Array.isArray(e)) return false;
-  if (!Object.hasOwn(SCHEMA, e.ev)) return false;
+  if (typeof e.ev !== "string" || !Object.hasOwn(SCHEMA, e.ev)) return false;
   if (e.ts != null && !text(e.ts, 40)) return false;
   try { return SCHEMA[e.ev](e) === true; } catch { return false; }
 }
@@ -73,9 +98,23 @@ export function ledgerPath(root) {
   return join(contextPaths(root).progress, LEDGER_FILE);
 }
 
+// Devolve só `ev`, `ts` e os campos que FIELDS[ev] conhece: campo desconhecido (injetado
+// por clone) é descartado aqui, sem invalidar o evento — mantém compatibilidade futura.
+function project(e) {
+  const out = { ev: e.ev };
+  if (e.ts != null) out.ts = e.ts;
+  for (const k of FIELDS[e.ev] ?? []) if (Object.hasOwn(e, k)) out[k] = e[k];
+  return out;
+}
+
 export function appendEvent(root, event) {
   const ev = { ts: new Date().toISOString(), ...event };
-  if (!validateEvent(ev)) throw new Error(`evento inválido: '${EVENT_KINDS.has(event?.ev) ? event.ev : "desconhecido"}'`);
+  const kind = event?.ev;
+  const allowed = typeof kind === "string" ? new Set(["ev", "ts", ...(FIELDS[kind] ?? [])]) : null;
+  const fieldsOk = Boolean(allowed) && Object.keys(ev).every((k) => allowed.has(k));
+  if (!fieldsOk || !validateEvent(ev)) {
+    throw new Error(`evento inválido: '${EVENT_KINDS.has(kind) ? kind : "desconhecido"}'`);
+  }
   appendLine(root, LEDGER_FILE, JSON.stringify(ev)); // O_APPEND: cada linha vai para o fim, sem lock
   return ev;
 }
@@ -88,7 +127,7 @@ export function readEvents(root) {
     if (!line.trim()) continue;
     let e;
     try { e = JSON.parse(line); } catch { continue; }
-    if (validateEvent(e)) out.push(e);
+    if (validateEvent(e)) out.push(project(e));
   }
   return out;
 }
@@ -204,10 +243,10 @@ export function planState(events, planId) {
   return { described: d ? d.e : null, approved: a, closed: closed >= 0 };
 }
 
-const anchorOk = (a) => Boolean(a) && typeof a === "object" && URI_RE.test(String(a.work_item))
-  && Array.isArray(a.path) && a.path.length <= 20 && a.path.every((u) => URI_RE.test(String(u)))
-  && (a.sprint == null || URI_RE.test(String(a.sprint)))
-  && (a.firstOrigin == null || HASH_RE.test(String(a.firstOrigin)));
+const anchorOk = (a) => Boolean(a) && typeof a === "object" && !Array.isArray(a) && str(URI_RE)(a.work_item)
+  && Array.isArray(a.path) && a.path.length <= 20 && a.path.every(str(URI_RE))
+  && (a.sprint == null || str(URI_RE)(a.sprint))
+  && (a.firstOrigin == null || str(HASH_RE)(a.firstOrigin));
 
 export function readAnchors(root) {
   const raw = readText(root, ANCHORS_FILE, MAX_ANCHORS_BYTES); // ContainmentError propaga: fail-closed
