@@ -320,3 +320,105 @@ export function readStandardsMaterialize(src) {
   const v = readBlockField(src, "standards", "materialize");
   return String(v).trim() !== "false";
 }
+
+// ── tracker: (rastreabilidade com tracker externo, ADR-015) ────────────────
+// Opt-in. Ausente → desligado sem lançar. Presente e inválido → fail-closed, no
+// molde de readVerify: config errada numa integração que escreve em sistema
+// externo não pode virar warn silencioso.
+export const TRACKER_DEFAULTS = Object.freeze({
+  enabled: false,
+  adapter: null,
+  skill: null,
+  mcpServer: null,
+  expect: Object.freeze({ database: null }),
+  sync: "on-finish",
+  timing: Object.freeze({ enabled: false, idleThresholdMin: 15 }),
+});
+
+const TRACKER_NAME_RE = /^[A-Za-z0-9_-]+$/;
+const TRACKER_DB_RE = /^[A-Za-z0-9._-]{1,120}$/;
+const TRACKER_SYNC = new Set(["on-finish", "manual"]);
+
+// parseYaml NÃO remove comentário inline: "true  # x" chega como string.
+// Toda folha lida de YAML passa por aqui (reusado por tracker-map.mjs).
+export function normalizeYamlLeaf(v) {
+  if (typeof v !== "string") return v;
+  const s = stripInlineComment(v).replace(/^(["'])(.*)\1$/, "$2");
+  if (s === "true") return true;
+  if (s === "false") return false;
+  if (s === "" || s === "null" || s === "~") return null;
+  if (/^-?\d+$/.test(s)) return parseInt(s, 10);
+  return s;
+}
+
+function trackerDefaults() {
+  return { ...TRACKER_DEFAULTS, expect: { ...TRACKER_DEFAULTS.expect }, timing: { ...TRACKER_DEFAULTS.timing } };
+}
+
+export function readTracker(src) {
+  if (typeof src !== "string") return trackerDefaults();
+  const hasText = /^tracker\s*:(\s|$)/m.test(src);
+  let data;
+  try { data = parseYaml(src) || {}; }
+  catch (e) {
+    if (hasText) throw new Error(`tracker: presente mas o .devflow.yaml não parseia (${e.message}) — fail-closed`);
+    return trackerDefaults();
+  }
+  const raw = data.tracker;
+  if (raw == null) {
+    if (hasText) throw new Error("tracker: presente no texto mas não parseou como mapa — fail-closed");
+    return trackerDefaults();
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("tracker: deve ser um mapa");
+
+  const t = trackerDefaults();
+  if (raw.enabled !== undefined) t.enabled = normalizeYamlLeaf(raw.enabled) === true;
+  for (const k of ["adapter", "skill", "mcpServer", "sync"]) {
+    if (raw[k] !== undefined) t[k] = normalizeYamlLeaf(raw[k]);
+  }
+  if (raw.expect && typeof raw.expect === "object") {
+    t.expect.database = normalizeYamlLeaf(raw.expect.database) ?? null;
+  }
+  if (raw.timing && typeof raw.timing === "object") {
+    if (raw.timing.enabled !== undefined) t.timing.enabled = normalizeYamlLeaf(raw.timing.enabled) === true;
+    if (raw.timing.idleThresholdMin !== undefined) t.timing.idleThresholdMin = normalizeYamlLeaf(raw.timing.idleThresholdMin);
+  }
+
+  if (!TRACKER_SYNC.has(t.sync)) throw new Error(`tracker.sync: '${t.sync}' fora do vocabulário (on-finish | manual)`);
+  const min = t.timing.idleThresholdMin;
+  if (!Number.isInteger(min) || min < 1 || min > 240) {
+    throw new Error(`tracker.timing.idleThresholdMin: '${min}' deve ser inteiro de 1 a 240`);
+  }
+  for (const k of ["adapter", "mcpServer"]) {
+    if (t[k] != null && !TRACKER_NAME_RE.test(String(t[k]))) {
+      throw new Error(`tracker.${k}: só aceita [A-Za-z0-9_-]`);
+    }
+  }
+  if (t.expect.database != null && !TRACKER_DB_RE.test(String(t.expect.database))) {
+    throw new Error("tracker.expect.database: só aceita [A-Za-z0-9._-] (até 120)");
+  }
+  if (t.enabled && !t.adapter) throw new Error("tracker.enabled: true exige tracker.adapter");
+  if (t.enabled && !t.mcpServer) throw new Error("tracker.enabled: true exige tracker.mcpServer");
+  return t;
+}
+
+// Espelha readVerifyFromPath: quem resolve o caminho é o chamador.
+export function readTrackerFromPath(path) {
+  const text = readTextOrNull(path);
+  return text == null ? trackerDefaults() : readTracker(text);
+}
+
+// git.protectedBranches (mesma semântica do release-scaffold): lista inline ou default.
+export const DEFAULT_PROTECTED_BRANCHES = Object.freeze(["main", "master", "develop"]);
+
+export function readProtectedBranches(src) {
+  const raw = typeof src === "string" ? readField(src, "protectedBranches") : null;
+  if (!raw) return [...DEFAULT_PROTECTED_BRANCHES];
+  const list = raw.replace(/^\[|\]$/g, "").split(",")
+    .map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+  return list.length ? list : [...DEFAULT_PROTECTED_BRANCHES];
+}
+
+export function readProtectedBranchesFromPath(path) {
+  return readProtectedBranches(readTextOrNull(path));
+}
