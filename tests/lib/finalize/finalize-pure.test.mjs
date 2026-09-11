@@ -19,7 +19,7 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 // dir: varrido por inteiro. only: apenas os arquivos nomeados daquele dir.
 const TARGETS = [
   { dir: join(root, "scripts/lib/finalize/") },
-  { dir: join(root, "scripts/lib/"), only: ["context-hygiene.mjs"] },
+  { dir: join(root, "scripts/lib/"), only: ["context-hygiene.mjs", "progress-git.mjs"] },
   { dir: join(root, "scripts/"), only: ["context-hygiene.mjs"] },
 ];
 
@@ -60,4 +60,8 @@ test("o guard cobre os módulos de higiene de contexto", () => {
     paths.some((p) => p.endsWith("scripts/context-hygiene.mjs")),
     "scripts/context-hygiene.mjs precisa estar sob o guard",
   );
+});
+
+test("o guard cobre os fatos do git do Progresso", () => {
+  assert.ok(guarded.some((g) => g.path.endsWith("scripts/lib/progress-git.mjs")), "progress-git.mjs precisa estar sob o guard");
 });
