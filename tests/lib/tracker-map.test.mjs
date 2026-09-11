@@ -1,0 +1,59 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { loadMap, resolveMap, gateSpec } from "../../scripts/lib/tracker-map.mjs";
+
+const MAP = `adapter: fake
+models:
+  work_item: task
+  timesheet: line
+gate:
+  modelArg: model
+  allowTools:
+    - search_records
+    - get_record
+fields:
+  title:
+    field: name
+    required: true
+  sprint:
+    field: sprint_ref
+  branch:
+    field: x_branch
+    required: true  # obrigatório neste projeto
+`;
+
+test("loadMap tipa required mesmo com comentário inline", () => {
+  const m = loadMap(MAP);
+  assert.equal(m.fields.branch.required, true);
+  assert.equal(m.models.work_item, "task");
+});
+
+test("resolveMap: presentes resolvem, opcional ausente cai, obrigatório ausente é listado", () => {
+  const m = loadMap(MAP);
+  const ok = resolveMap(m, new Set(["name", "x_branch"]));
+  assert.deepEqual(Object.keys(ok.resolved).sort(), ["branch", "title"]);
+  assert.deepEqual(ok.dropped, ["sprint"]);
+  assert.deepEqual(ok.missingRequired, []);
+  assert.deepEqual(resolveMap(m, ["name"]).missingRequired, ["branch → x_branch"]);
+});
+
+test("loadMap rejeita canônico desconhecido, field ausente (o bug da fase R) e required não-booleano", () => {
+  assert.throws(() => loadMap("adapter: fake\nfields:\n  cor:\n    field: color\n"), /desconhecido/);
+  assert.throws(() => loadMap("adapter: fake\nfields:\n  title:\n    required: true\n"), /field/);
+  assert.throws(() => loadMap("adapter: fake\nfields:\n  title:\n    field: name\n    required: sim\n"), /booleano/);
+  assert.throws(() => loadMap("fields:\n  title:\n    field: name\n"), /adapter/);
+});
+
+test("loadMap valida models e gate", () => {
+  assert.throws(() => loadMap("adapter: fake\nfields: {}\nmodels:\n  work_item: \"a b\"\n"), /models/);
+  assert.throws(() => loadMap("adapter: fake\nfields: {}\ngate:\n  allowTools:\n    - \"x;y\"\n"), /allowTools/);
+  assert.throws(() => loadMap("adapter: fake\nfields: {}\ngate:\n  modelArg: \"a-b c\"\n"), /modelArg/);
+});
+
+test("gateSpec extrai ferramentas liberadas, argumento do modelo e modelos do tracker", () => {
+  const g = gateSpec(loadMap(MAP));
+  assert.deepEqual([...g.allowTools], ["search_records", "get_record"]);
+  assert.equal(g.modelArg, "model");
+  assert.deepEqual([...g.models].sort(), ["line", "task"]);
+  assert.deepEqual([...gateSpec(loadMap("adapter: fake\nfields: {}\n")).allowTools], []);
+});
