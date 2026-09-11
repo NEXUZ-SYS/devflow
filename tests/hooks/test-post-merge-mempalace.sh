@@ -65,6 +65,10 @@ assert_file_absent() {
 TMPROOT=$(mktemp -d)
 trap 'rm -rf "$TMPROOT"' EXIT
 
+# Isola a config do git da máquina: um core.hooksPath global do desenvolvedor mudaria
+# o comportamento do instalador (D12: sai 3 sem escrever) e o teste mentiria.
+export GIT_CONFIG_GLOBAL="$TMPROOT/gitconfig" GIT_CONFIG_SYSTEM=/dev/null
+
 # Mock mempalace: records each invocation's args to $MOCK_CALLS_FILE.
 MOCKBIN="$TMPROOT/mockbin"
 mkdir -p "$MOCKBIN"

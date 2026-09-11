@@ -53,8 +53,8 @@ Combine flags conforme passadas (ex.: `mine --convos --dry-run`).
 Instala o git hook `post-merge` que minera o projeto automaticamente sempre que um merge/pull aterrissa numa branch protegida (pega tanto `gh pr merge`+`git pull` do autoFinish quanto `git merge`/`git pull` no terminal).
 
 1. Rodar `bash "$CLAUDE_PLUGIN_ROOT/scripts/install-git-hook.sh" "$(git rev-parse --show-toplevel)"`.
-2. Se o instalador avisar que já existe um hook `post-merge` **alheio**, NÃO sobrescrever — repassar ao usuário as instruções de encadeamento que o script imprime.
-3. Informar que o comportamento é controlado por `mempalace.autoMine` no `.devflow.yaml` (`post-merge` = ativo/default; `off` = desativa sem precisar desinstalar). Para remover de vez: `rm <repo>/.git/hooks/post-merge`.
+2. Saída 1 (já existe um hook `post-merge` **alheio**): NÃO sobrescrever — repassar ao usuário o trecho de encadeamento que o script imprime, para inserir logo após a linha `#!` do hook (antes de qualquer `exit`, `exec` ou leitura do stdin). Saída 3 (`core.hooksPath` definido: husky, lefthook ou config global): nada foi escrito no diretório de hooks — repassar o trecho para o usuário colar no script `post-merge` do gerenciador.
+3. Informar que o comportamento é controlado por `mempalace.autoMine` no `.devflow.yaml` (`post-merge` = ativo/default; `off` = desativa sem precisar desinstalar). Para remover de vez: `bash "$CLAUDE_PLUGIN_ROOT/scripts/uninstall-git-hook.sh" <repo> post-merge devflow:mempalace-automine`.
 4. O hook é **não-bloqueante** (roda em background) e **fail-safe** (nunca quebra o git); minera incrementalmente + `sync --apply` na wing do projeto.
 
 ## Step 3: Salvaguardas (antes de executar)

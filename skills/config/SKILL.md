@@ -639,7 +639,7 @@ AskUserQuestion:
       description: "Deixa só o flag em .devflow.yaml. Instale depois com /devflow:devflow-memory install-hook"
 ```
 
-- **Se sim:** rodar `bash "$CLAUDE_PLUGIN_ROOT/scripts/install-git-hook.sh" "$(git rev-parse --show-toplevel)"`. Se o instalador avisar sobre um hook `post-merge` alheio, **não** sobrescrever — repassar as instruções de encadeamento que ele imprime.
+- **Se sim:** rodar `bash "$CLAUDE_PLUGIN_ROOT/scripts/install-git-hook.sh" "$(git rev-parse --show-toplevel)"`. Saída 1 (hook `post-merge` alheio): **não** sobrescrever — repassar o trecho de encadeamento que ele imprime, para inserir logo após a linha `#!` do hook (antes de qualquer `exit`, `exec` ou leitura do stdin). Saída 3 (`core.hooksPath` definido: husky, lefthook ou config global): nada foi escrito no diretório de hooks — repassar o trecho para o usuário colar no script `post-merge` do gerenciador.
 - **Se não:** informar que o auto-mine fica inativo até rodar `/devflow:devflow-memory install-hook` (ou que `autoMine: off` desativa o flag).
 
 ### 4.6 Semear rotinas de manutenção (`.context/routines.json`)
