@@ -1,6 +1,6 @@
 // scripts/lib/progress-timing.mjs — agregação dos carimbos de atividade (ADR-005: opt-in).
 // agent_active_s é OBSERVADO (rajadas de ferramenta); elapsed_net_s é ESTIMADO (limiar de ociosidade).
-import { ContainmentError, readText, removeFile, writeAtomic } from "./progress-fs.mjs";
+import { ContainmentError, SizeLimitError, readText, removeFile, writeAtomic } from "./progress-fs.mjs";
 import { BRANCH_RE } from "./progress-ledger.mjs";
 
 export const ACTIVE_GAP_S = 60;
@@ -56,8 +56,11 @@ export function pruneStamps(root, floors) {
   try { all = readStamps(root); }
   catch (e) {
     if (e instanceof ContainmentError) throw e;
-    writeAtomic(root, TIMING_FILE, "");
-    return -1;
+    if (e instanceof SizeLimitError) {
+      writeAtomic(root, TIMING_FILE, "");
+      return -1;
+    }
+    throw e;
   }
   const drop = (s) => s.branch !== null && Object.hasOwn(floors, s.branch) && s.t < floors[s.branch];
   const keep = all.filter((s) => !drop(s));

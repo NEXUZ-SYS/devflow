@@ -19,6 +19,7 @@ const NONBLOCK = constants.O_NONBLOCK ?? 0;
 const FILE_RE = /^(?!\.\.?$)[A-Za-z0-9._-]{1,80}$/;
 
 export class ContainmentError extends Error {}
+export class SizeLimitError extends Error {}
 
 function chain(root) {
   const dir = contextPaths(root).progress;
@@ -92,7 +93,7 @@ export function readText(root, file, maxBytes) {
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) throw new ContainmentError(`${file} não é arquivo regular`);
-    if (st.size > maxBytes) throw new Error(`${file} acima de ${Math.ceil(maxBytes / 1048576)} MiB — rotacione antes de sincronizar`);
+    if (st.size > maxBytes) throw new SizeLimitError(`${file} acima de ${Math.ceil(maxBytes / 1048576)} MiB — rotacione antes de sincronizar`);
     const buf = Buffer.alloc(st.size);
     let off = 0;
     while (off < st.size) {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { contextPaths } from "../../scripts/lib/context-paths.mjs";
 import { appendLine } from "../../scripts/lib/progress-fs.mjs";
@@ -84,4 +84,23 @@ test("gate por env: só restringe", () => {
   assert.equal(timingEnvAllows({ DEVFLOW_PROGRESS_TIMING: "0" }), false);
   assert.equal(timingEnvAllows({ DEVFLOW_INSTINCT_PROFILE: "off" }), false);
   assert.equal(timingEnvAllows({ DEVFLOW_PROGRESS_TIMING: "1" }), true);
+});
+
+test("erro de E/S que não é de tamanho propaga sem truncar; skip se root", () => {
+  if (userInfo().uid === 0) {
+    test.skip("rodar como não-root para testar permissões");
+    return;
+  }
+  const r = root();
+  appendLine(r, TIMING_FILE, `{"t":${T0 / 1000},"branch":"b"}`);
+  const file = join(contextPaths(r).progress, TIMING_FILE);
+  chmodSync(file, 0o000);
+  try {
+    assert.throws(() => pruneStamps(r, { b: T0 }), /EACCES|permission/i);
+    chmodSync(file, 0o644);
+    const content = readFileSync(file, "utf8");
+    assert.match(content, /^\{"t":/);
+  } finally {
+    chmodSync(file, 0o644);
+  }
 });

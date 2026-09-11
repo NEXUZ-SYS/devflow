@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { contextPaths } from "../../scripts/lib/context-paths.mjs";
 import {
-  ContainmentError, progressDir, ensureProgressDir, appendLine, readText, writeAtomic, removeFile,
+  ContainmentError, SizeLimitError, progressDir, ensureProgressDir, appendLine, readText, writeAtomic, removeFile,
 } from "../../scripts/lib/progress-fs.mjs";
 
 const root = () => mkdtempSync(join(tmpdir(), "pfs-"));
@@ -76,5 +76,5 @@ test("nome de arquivo com barra ou .. Ã© recusado; arquivo acima do limite tambÃ
   assert.throws(() => appendLine(r, "../fora", "x"), ContainmentError);
   assert.throws(() => readText(r, "a/b", 10), ContainmentError);
   appendLine(r, "grande.txt", "x".repeat(100));
-  assert.throws(() => readText(r, "grande.txt", 10), /acima/);
+  assert.throws(() => readText(r, "grande.txt", 10), (err) => err instanceof SizeLimitError && /acima/.test(err.message));
 });
