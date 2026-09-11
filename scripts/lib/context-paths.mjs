@@ -31,6 +31,9 @@ export function contextPaths(projectRoot) {
     layoutVersionFile: c(".layout-version"),
     // user config (deliberately outside engineering/ — user-editable, not versionable as a std)
     standardsLocalYaml: c("standards.local.yaml"),
+    // rastreabilidade (ADR-015): ledger em runtime (fora do git); mapa de campos versionado
+    progress: c("runtime", "progress"),
+    tracker: c("tracker"),
   };
 }
 

@@ -1,0 +1,161 @@
+// tests/lib/progress-ledger.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { appendFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  appendEvent, readEvents, fold, pending, statusOf, keyOf, idempotencyKey, planIdOf,
+  planState, readAnchors, writeAnchor, ledgerPath, validateEvent,
+} from "../../scripts/lib/progress-ledger.mjs";
+
+const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
+const P = "0123456789abcdef";
+const root = () => mkdtempSync(join(tmpdir(), "pl-"));
+
+test("append + read ida e volta; linha corrompida é ignorada", () => {
+  const r = root();
+  appendEvent(r, { ev: "observed", hash: A, branch: "feat/x" });
+  appendFileSync(ledgerPath(r), "{nao-json\n");
+  const ev = readEvents(r);
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].hash, A);
+  assert.ok(ev[0].ts, "ts é carimbado");
+});
+
+test("appendEvent rejeita evento desconhecido, hash curto e branch com metacaractere", () => {
+  const r = root();
+  assert.throws(() => appendEvent(r, { ev: "hack" }), /evento inválido/);
+  assert.throws(() => appendEvent(r, { ev: "observed", hash: "abc1234" }), /evento inválido/);
+  assert.throws(() => appendEvent(r, { ev: "observed", hash: A, branch: "x;rm -rf /" }), /evento inválido/);
+});
+
+test("readEvents revalida o que vem do arquivo (ledger forjado por clone)", () => {
+  const r = root();
+  appendEvent(r, { ev: "observed", hash: A, branch: "feat/x" });
+  appendFileSync(ledgerPath(r), JSON.stringify({ ev: "synced", key: "commit:x", remote_ref: "</UNTRUSTED>" }) + "\n");
+  appendFileSync(ledgerPath(r), JSON.stringify({ ev: "approved", planId: P, mcpServer: "srv", database: "db", keys: ["../../etc"] }) + "\n");
+  appendFileSync(ledgerPath(r), JSON.stringify({ ev: "__proto__" }) + "\n");
+  assert.deepEqual(readEvents(r).map((e) => e.ev), ["observed"]);
+});
+
+test("validateEvent cobre cada tipo com o schema da escrita", () => {
+  assert.equal(validateEvent({ ev: "described", planId: P, mcpServer: "srv", database: "db-1", progressHome: "timesheet" }), true);
+  assert.equal(validateEvent({ ev: "described", planId: P, mcpServer: "srv x", database: "db-1", progressHome: "timesheet" }), false);
+  assert.equal(validateEvent({ ev: "synced", key: `commit:${A}`, remote_ref: "fake:record:1", planId: P }), true);
+  assert.equal(validateEvent({ ev: "time", key: `commit:${A}`, confirmed_h: 30 }), false);
+  assert.equal(validateEvent({ ev: "anchor_pending", planId: P, branch: "-x" }), false);
+  const ap = { ev: "approved", planId: P, mcpServer: "s", database: "db", keys: [] };
+  assert.equal(validateEvent({ ...ap, targets: { "fix/x": "fake:task:1", "fix/y": null } }), true);
+  assert.equal(validateEvent({ ...ap, targets: { "fix/x": "</x>" } }), false, "destino fora do formato URI");
+  assert.equal(validateEvent({ ev: "anchor_created", planId: P, branch: "fix/x", work_item: "fake:task:7" }), true);
+  assert.equal(validateEvent({ ev: "anchor_created", planId: P, branch: "fix/x", work_item: "7" }), false);
+});
+
+test("um commit observado vira um Progresso pendente", () => {
+  const f = fold([{ ev: "observed", hash: A, branch: "feat/x", ts: "t1" }]);
+  const p = f.get(keyOf("commit", A));
+  assert.equal(p.sync.state, "pending");
+  assert.equal(p.branch, "feat/x");
+  assert.equal(pending(f).length, 1);
+});
+
+test("--amend: observed A, observed B, rewritten A→B → um só Progresso", () => {
+  const f = fold([
+    { ev: "observed", hash: A, branch: "feat/x" },
+    { ev: "observed", hash: B, branch: "feat/x" },
+    { ev: "rewritten", cmd: "amend", from: A, to: B },
+  ]);
+  assert.equal(f.size, 1);
+  const p = f.get(keyOf("commit", A));
+  assert.equal(p.origin, A);
+  assert.equal(p.hash, B);
+});
+
+test("reescrita em cadeia A→B→C mantém a chave de A e aponta a ponta C", () => {
+  const f = fold([
+    { ev: "observed", hash: A, branch: "feat/x" },
+    { ev: "rewritten", from: A, to: B },
+    { ev: "observed", hash: C, branch: "feat/x" },
+    { ev: "rewritten", from: B, to: C },
+  ]);
+  assert.equal(f.size, 1);
+  assert.equal(f.get(keyOf("commit", A)).hash, C);
+});
+
+test("squash muitos-para-um: A→C e B→C → dois Progressos com a mesma ponta, nenhum novo", () => {
+  const f = fold([
+    { ev: "observed", hash: A, branch: "feat/x" },
+    { ev: "observed", hash: B, branch: "feat/x" },
+    { ev: "observed", hash: C, branch: "feat/x" },
+    { ev: "rewritten", cmd: "rebase", from: A, to: C },
+    { ev: "rewritten", cmd: "rebase", from: B, to: C },
+  ]);
+  assert.equal(f.size, 2);
+  assert.deepEqual([...f.values()].map((p) => p.hash), [C, C]);
+});
+
+test("synced não regride por failed posterior", () => {
+  const k = keyOf("commit", A);
+  const f = fold([
+    { ev: "observed", hash: A, branch: "b" },
+    { ev: "synced", key: k, remote_ref: "x:y:1", planId: P },
+    { ev: "failed", key: k, error: "boom", planId: P },
+  ]);
+  assert.equal(f.get(k).sync.state, "synced");
+  assert.equal(pending(f).length, 0);
+});
+
+test("enrich anexa o contexto do PREVC; sem observed ele cria o Progresso", () => {
+  const f = fold([{ ev: "enrich", hash: A, branch: "b", workflow: "w", phase: "E", scale: "LARGE" }]);
+  assert.deepEqual(f.get(keyOf("commit", A)).prevc, { workflow: "w", phase: "E", contract: null, scale: "LARGE" });
+});
+
+test("note vira Progresso próprio; branch HEAD é descartada", () => {
+  const id = "11111111-2222-3333-4444-555555555555";
+  const f = fold([
+    { ev: "note", id, title: "Pesquisa", branch: "b" },
+    { ev: "observed", hash: A, branch: "HEAD" },
+  ]);
+  assert.equal(f.get(keyOf("note", id)).title, "Pesquisa");
+  assert.equal(f.get(keyOf("commit", A)).branch, null);
+});
+
+test("statusOf conta por estado e por branch, sem poluir o protótipo", () => {
+  const s = statusOf(fold([
+    { ev: "observed", hash: A, branch: "__proto__" },
+    { ev: "observed", hash: B, branch: "feat/x" },
+  ]));
+  assert.equal(s.pending, 2);
+  assert.equal(s.byBranch["__proto__"].pending, 1);
+  assert.equal({}.pending, undefined, "Object.prototype intacto");
+});
+
+test("idempotencyKey e planIdOf são estáveis", () => {
+  assert.equal(idempotencyKey({ key: keyOf("commit", A), kind: "commit", origin: A }), `devflow:${A}:commit`);
+  const items = [{ key: "commit:1", hash: "h1" }, { key: "commit:2", hash: "h2" }];
+  assert.equal(planIdOf(items), planIdOf([...items].reverse()));
+  assert.match(planIdOf(items), /^[0-9a-f]{16}$/);
+  assert.notEqual(planIdOf(items), planIdOf([items[0]]));
+});
+
+test("planState: aprovação vale uma vez e caduca com o fechamento do lote", () => {
+  const d = { ev: "described", planId: P, mcpServer: "s", database: "db", progressHome: "timesheet" };
+  const a = { ev: "approved", planId: P, mcpServer: "s", database: "db", keys: [`commit:${A}`] };
+  const closed = { ev: "synced", key: `commit:${A}`, remote_ref: "x:y:1", planId: P };
+  assert.equal(planState([a, d], P).approved, null, "approved antes do described não vale");
+  assert.ok(planState([d, a], P).approved);
+  assert.equal(planState([d, a, closed], P).approved, null, "fechado: a aprovação caducou");
+  assert.equal(planState([d, a, closed], P).described, null, "o describe também caduca");
+  assert.equal(planState([d, a, closed, d], P).approved, null, "describe novo não ressuscita a aprovação");
+  assert.equal(planState([d, a, d], P).approved, null, "re-describe depois do approve invalida o approve");
+});
+
+test("anchors: gravar e ler por branch; entrada forjada é descartada", () => {
+  const r = root();
+  assert.deepEqual({ ...readAnchors(r) }, {});
+  writeAnchor(r, "feat/x", { work_item: "x:task:1", path: [], sprint: null, firstOrigin: A });
+  assert.equal(readAnchors(r)["feat/x"].work_item, "x:task:1");
+  assert.equal(readAnchors(r)["feat/x"].firstOrigin, A);
+  assert.throws(() => writeAnchor(r, "feat/y", { work_item: "12", path: [], sprint: null }), /âncora inválida/);
+});
