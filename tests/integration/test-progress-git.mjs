@@ -25,6 +25,19 @@ function repo() {
   return d;
 }
 const commit = (d, f, m, body = `${f}\n`) => { writeFileSync(join(d, f), body); g(d, "add", "-A"); g(d, "commit", "-q", "-m", m); return g(d, "rev-parse", "HEAD"); };
+// Simula ambiente herdado de hooks do git (GIT_DIR, GIT_INDEX_FILE, ...): seta, chama, restaura.
+function withEnv(vars, fn) {
+  const prev = {};
+  for (const k of Object.keys(vars)) prev[k] = process.env[k];
+  Object.assign(process.env, vars);
+  try { return fn(); }
+  finally {
+    for (const k of Object.keys(vars)) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
+  }
+}
 
 describe("progress-git", () => {
   it("progressRoot: árvore principal, também de dentro de uma worktree; null fora de repositório", () => {
@@ -146,5 +159,60 @@ describe("progress-git", () => {
     g(d, "checkout", "-q", "--detach");
     assert.equal(currentBranch(d), null);
     assert.equal(headHash(mkdtempSync(join(tmpdir(), "pg-norepo-"))), null);
+  });
+
+  it("trackedRuntime resiste a ambiente herdado de hooks do git (GIT_LITERAL_PATHSPECS, GIT_INDEX_FILE, GIT_DIR)", () => {
+    const d = repo();
+    mkdirSync(join(d, ".context/runtime/progress"), { recursive: true });
+    writeFileSync(join(d, ".context/runtime/progress/ledger.jsonl"), "{}\n");
+    g(d, "add", "-f", ".context/runtime/progress/ledger.jsonl");
+    assert.equal(trackedRuntime(d), true);
+
+    withEnv({ GIT_LITERAL_PATHSPECS: "1" }, () => {
+      assert.equal(trackedRuntime(d), true, "GIT_LITERAL_PATHSPECS herdado não pode desligar :(icase)");
+    });
+
+    const other = repo();
+    withEnv({ GIT_INDEX_FILE: join(other, ".git", "index") }, () => {
+      assert.equal(trackedRuntime(d), true, "GIT_INDEX_FILE de outro índice não pode ser herdado");
+    });
+
+    withEnv({ GIT_DIR: join(other, ".git") }, () => {
+      assert.equal(trackedRuntime(d), true, "GIT_DIR de outro repositório não pode ser herdado");
+    });
+  });
+
+  it("progressRoot e worktreeRoot ignoram GIT_DIR/GIT_WORK_TREE herdados", () => {
+    const d = repo();
+    const other = repo();
+    withEnv({ GIT_DIR: join(other, ".git") }, () => {
+      assert.equal(realpathSync(progressRoot(d)), realpathSync(d), "GIT_DIR herdado não pode trocar a raiz principal");
+    });
+    withEnv({ GIT_WORK_TREE: other }, () => {
+      assert.equal(realpathSync(worktreeRoot(d)), realpathSync(d), "GIT_WORK_TREE herdado não pode trocar a worktree");
+    });
+  });
+
+  it("commitsInfo: subject com o antigo separador de registro não sobrescreve outro commit", () => {
+    const d = repo();
+    const victim = commit(d, "v.txt", "feat: vítima");
+    const forged = commit(d, "f.txt", `feat FORJADO\x1e${victim}`);
+    const info = commitsInfo(d, [victim, forged]);
+    assert.equal(info.get(victim).subject, "feat: vítima");
+    assert.equal(info.get(victim).email, "ana@x.dev");
+    assert.equal(info.get(victim).parents.length, 1);
+    assert.match(info.get(victim).committedAt, /^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it("patchIds ignora log.abbrevCommit e format.pretty configurados no repositório", () => {
+    const d = repo();
+    const h = commit(d, "x.txt", "feat: x");
+    const baseline = patchIds(d, [h]).get(h);
+    assert.match(baseline, /^[0-9a-f]{40}$/);
+
+    g(d, "config", "log.abbrevCommit", "true");
+    g(d, "config", "format.pretty", "format:%h");
+    const withConfig = patchIds(d, [h]).get(h);
+    assert.equal(withConfig, baseline, "config do usuário não pode trocar o hash associado ao patch-id");
   });
 });
