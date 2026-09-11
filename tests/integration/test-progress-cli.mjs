@@ -144,3 +144,75 @@ describe("progress-cli local", () => {
     assert.equal(readEvents(d).filter((x) => x.ev === "enrich").length, 0);
   });
 });
+
+// --- Correção — rodada 1: flag nua (boolean `true`) engolindo texto do usuário via String(...) ---
+describe("progress-cli local — correção rodada 1 (validação de entrada)", () => {
+  it("note com --title nua (sem valor) falha com erro de uso; nada é gravado", () => {
+    const d = repo();
+    const r = cli(d, "note", "--title");
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /--title/);
+    assert.doesNotMatch(r.stderr, /evento inválido/);
+    assert.equal(readEvents(d).filter((e) => e.ev === "note").length, 0);
+  });
+
+  it("note --title=<texto> grava o título exato, nunca 'true'", () => {
+    const d = repo();
+    assert.equal(cli(d, "note", "--title=Investigação do bug de pagamento").status, 0);
+    const e = readEvents(d).find((x) => x.ev === "note");
+    assert.equal(e.title, "Investigação do bug de pagamento");
+  });
+
+  it("note com --body nua (sem valor) falha com erro de uso; nada é gravado", () => {
+    const d = repo();
+    const r = cli(d, "note", "--title=x", "--body");
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /--body/);
+    assert.equal(readEvents(d).filter((e) => e.ev === "note").length, 0);
+  });
+
+  it("enrich com --workflow nua falha com erro de uso, não 'evento inválido'", () => {
+    const d = repo();
+    const h = g(d, "rev-parse", "HEAD");
+    const r = cli(d, "enrich", `--hash=${h}`, "--workflow", "--phase=E");
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /--workflow inválido/);
+    assert.doesNotMatch(r.stderr, /evento inválido/);
+    assert.equal(readEvents(d).filter((x) => x.ev === "enrich").length, 0);
+  });
+
+  it("enrich com --contract nua falha com erro de uso, não 'evento inválido'", () => {
+    const d = repo();
+    const h = g(d, "rev-parse", "HEAD");
+    const r = cli(d, "enrich", `--hash=${h}`, "--workflow=wf-x", "--phase=E", "--contract");
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /--contract inválido/);
+    assert.doesNotMatch(r.stderr, /evento inválido/);
+  });
+
+  it("milestone e daily gravam corretamente", () => {
+    const d = repo();
+    assert.equal(cli(d, "milestone", "--title=Release 1.0").status, 0);
+    assert.equal(cli(d, "daily", "--title=Resumo do dia", "--body=nada relevante").status, 0);
+    const events = readEvents(d);
+    assert.ok(events.some((e) => e.ev === "milestone" && e.title === "Release 1.0"));
+    assert.ok(events.some((e) => e.ev === "daily" && e.title === "Resumo do dia" && e.body === "nada relevante"));
+  });
+
+  it("título acima de 200 e corpo acima de 4000 caracteres são recusados", () => {
+    const d = repo();
+    assert.equal(cli(d, "note", `--title=${"a".repeat(201)}`).status, 1);
+    const r = cli(d, "note", `--title=${"b".repeat(200)}`, `--body=${"c".repeat(4001)}`);
+    assert.equal(r.status, 1);
+    assert.equal(readEvents(d).filter((e) => e.ev === "note").length, 0);
+  });
+
+  it("enrich-auto: nome do workflow não-string (prevc.json forjado) não vira 'Error' — allowlist recusa direto", () => {
+    const d = repo();
+    prevc(d, { name: 123, scale: "Medium", current_phase: "E" });
+    commitObserved(d, "a.txt", "feat: a");
+    const r = cli(d, "enrich-auto");
+    assert.equal(r.status, 0);
+    assert.equal(JSON.parse(r.stdout).reason, "workflow fora da allowlist");
+  });
+});

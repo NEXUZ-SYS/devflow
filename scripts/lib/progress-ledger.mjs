@@ -38,8 +38,17 @@ const optBranch = (v) => v == null || str(BRANCH_RE)(v);
 const optSeconds = (v) => v == null || (Number.isFinite(v) && v >= 0 && v <= 1e7);
 const nameMap = (v) => v == null || (typeof v === "object" && !Array.isArray(v) && Object.keys(v).length <= 40
   && Object.entries(v).every(([k, x]) => NAME_RE.test(k) && typeof x === "string" && NAME_RE.test(x)));
-const entry = (e) => str(ID_RE)(e.id) && text(e.title, 200)
-  && (e.body == null || (typeof e.body === "string" && e.body.length <= 4000)) && optBranch(e.branch);
+
+// Entradas manuais (note/milestone/daily) são texto em prosa exibido depois — o ledger é dado
+// não-confiável quando chega por clone (forjado à mão), e esta função revalida tanto na
+// escrita quanto na leitura. Título não aceita nenhum controle C0 (0x00-0x1F) nem DEL (0x7F) —
+// inclusive \r e ESC, base de sequência ANSI. Corpo aceita \n e \t (legítimos numa nota em
+// prosa) e recusa o resto, \r incluído.
+const TITLE_CTRL_RE = /[\x00-\x1f\x7f]/;
+const BODY_CTRL_RE = /[\x00-\x08\x0b-\x1f\x7f]/;
+const entry = (e) => str(ID_RE)(e.id) && text(e.title, 200) && !TITLE_CTRL_RE.test(e.title)
+  && (e.body == null || (typeof e.body === "string" && e.body.length <= 4000 && !BODY_CTRL_RE.test(e.body)))
+  && optBranch(e.branch);
 
 // Destino aprovado por branch: URI da tarefa já ancorada, ou null (será criada no lote).
 // `b` já é string (chave de objeto); `w` precisa do tipo checado antes do regex.

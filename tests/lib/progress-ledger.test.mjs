@@ -231,3 +231,32 @@ test("readAnchors descarta entrada com work_item/path/sprint em tipo errado", ()
   }));
   assert.deepEqual({ ...readAnchors(r) }, {});
 });
+
+// --- Correção — rodada 1 (Task 8): título/corpo de entradas manuais sem contenção de charset ---
+// (achado 3). ESC/CR em título renderizariam como ANSI/apagamento nos consumidores das Tasks 9+.
+
+test("note com ESC ou \\r no título é inválida — na escrita e na leitura", () => {
+  const r = root();
+  const id = "11111111-2222-3333-4444-555555555555";
+  appendEvent(r, { ev: "observed", hash: A, branch: "feat/x" }); // garante o diretório do Progresso
+  assert.throws(() => appendEvent(r, { ev: "note", id, title: "a\rb\x1b[31mVERMELHO\x1b[0m" }), /evento inválido/, "appendEvent recusa ESC/CR no título");
+  // linha crua (bypassa appendEvent, simula ledger forjado por clone): não deve voltar em readEvents
+  appendFileSync(ledgerPath(r), JSON.stringify({ ev: "note", id, title: "a\rb\x1b[31mVERMELHO\x1b[0m" }) + "\n");
+  assert.equal(readEvents(r).filter((e) => e.ev === "note").length, 0, "readEvents recusa a linha crua com controle no título");
+});
+
+test("milestone/daily com controle C0 no título ou no corpo (exceto \\n/\\t) são inválidos", () => {
+  const r = root();
+  const id = "22222222-3333-4444-5555-666666666666";
+  assert.throws(() => appendEvent(r, { ev: "milestone", id, title: "t\x07tulo" }), /evento inválido/, "BEL (\\x07) no título");
+  assert.throws(() => appendEvent(r, { ev: "daily", id, title: "ok", body: "linha1\rlinha2" }), /evento inválido/, "\\r no corpo");
+  assert.throws(() => appendEvent(r, { ev: "daily", id, title: "ok", body: "a\x1b[31mx\x1b[0m" }), /evento inválido/, "ESC no corpo");
+});
+
+test("corpo com \\n e \\t continua válido — únicos controles aceitos", () => {
+  const r = root();
+  const id = "33333333-4444-5555-6666-777777777777";
+  const ev = appendEvent(r, { ev: "daily", id, title: "resumo", body: "linha1\nlinha2\tcom tab" });
+  assert.equal(ev.body, "linha1\nlinha2\tcom tab");
+  assert.deepEqual(readEvents(r).find((e) => e.id === id)?.body, "linha1\nlinha2\tcom tab");
+});

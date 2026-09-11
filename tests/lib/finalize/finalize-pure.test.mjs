@@ -19,7 +19,7 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 // dir: varrido por inteiro. only: apenas os arquivos nomeados daquele dir.
 const TARGETS = [
   { dir: join(root, "scripts/lib/finalize/") },
-  { dir: join(root, "scripts/lib/"), only: ["context-hygiene.mjs", "progress-git.mjs"] },
+  { dir: join(root, "scripts/lib/"), only: ["context-hygiene.mjs", "progress-git.mjs", "progress-local.mjs"] },
   { dir: join(root, "scripts/"), only: ["context-hygiene.mjs", "progress-cli.mjs"] },
 ];
 
