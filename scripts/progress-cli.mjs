@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+// scripts/progress-cli.mjs — CLI fina do Progresso (ADR-015). Núcleo vendor-neutral:
+// valida argumentos, monta o contexto e delega às libs. Saída sempre JSON no stdout.
+// Exit: 0 ok · 1 validação ou recusa · 2 comando desconhecido.
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { contextPaths } from "./lib/context-paths.mjs";
+import { readTrackerFromPath } from "./lib/devflow-config.mjs";
+import { fold, readEvents, statusOf } from "./lib/progress-ledger.mjs";
+import { progressRoot, setGitTimeout, trackedRuntime, worktreeRoot } from "./lib/progress-git.mjs";
+import { addEntry, enrichCommit, enrichFromWorkflow } from "./lib/progress-local.mjs";
+
+class CliError extends Error {
+  constructor(msg, code = 1) { super(msg); this.code = code; }
+}
+const fail = (msg, code = 1) => { throw new CliError(msg, code); };
+
+export function parseArgs(argv) {
+  const a = { _: [] };
+  for (const x of argv) {
+    const m = /^--([A-Za-z][A-Za-z-]*)=([\s\S]*)$/.exec(x);
+    if (m) a[m[1]] = m[2];
+    else if (x.startsWith("--")) a[x.slice(2)] = true;
+    else a._.push(x);
+  }
+  return a;
+}
+
+// Chamados por hooks: nunca falham e têm limite interno de tempo.
+const FROM_HOOKS = new Set(["enrich-auto", "timing-mark"]);
+// Exigem tracker.enabled: true.
+const WRITES = new Set(["enrich", "enrich-auto", "note", "milestone", "daily"]);
+// Não tocam o diretório do Progresso: dispensam a checagem de runtime versionado.
+const NO_LEDGER = new Set();
+
+function configOf(worktree) {
+  return readTrackerFromPath(join(contextPaths(worktree).root, ".devflow.yaml"));
+}
+function trackerOn(worktree) {
+  try { return configOf(worktree).enabled === true; } catch { return false; }
+}
+
+export const HANDLERS = {
+  enrich: (ctx, a) => ({ ok: true, event: enrichCommit(ctx, { hash: a.hash, workflow: a.workflow, phase: a.phase, contract: a.contract, scale: a.scale }) }),
+  "enrich-auto": (ctx) => enrichFromWorkflow(ctx),
+  note: (ctx, a) => ({ ok: true, key: addEntry(ctx, "note", a) }),
+  milestone: (ctx, a) => ({ ok: true, key: addEntry(ctx, "milestone", a) }),
+  daily: (ctx, a) => ({ ok: true, key: addEntry(ctx, "daily", a) }),
+  status: (ctx) => statusOf(fold(readEvents(ctx.root))),
+};
+
+export async function main(argv) {
+  const [cmd, ...rest] = argv;
+  const a = parseArgs(rest);
+  if (!Object.hasOwn(HANDLERS, cmd ?? "")) fail(`uso: progress-cli <${Object.keys(HANDLERS).join("|")}> [--project=<dir>] …`, 2);
+  if (FROM_HOOKS.has(cmd)) setGitTimeout(1500);
+  const given = resolve(String(a.project ?? process.cwd()));
+  const worktree = worktreeRoot(given) ?? given;
+  const ctx = { worktree, root: progressRoot(worktree) };
+  if (!NO_LEDGER.has(cmd) && !ctx.root) {
+    if (FROM_HOOKS.has(cmd)) return { ok: false, reason: "layout não suportado" };
+    fail("layout de repositório não suportado (bare + worktree, submódulo, --separate-git-dir) ou git < 2.31 — o Progresso exige a árvore principal com .git");
+  }
+  if (!NO_LEDGER.has(cmd) && trackedRuntime(ctx.root)) {
+    if (FROM_HOOKS.has(cmd)) return { ok: false, reason: "estado de runtime versionado" };
+    fail("estado de runtime versionado em .context/runtime/progress — clone não confiável; nada foi lido nem escrito");
+  }
+  if (WRITES.has(cmd) && !trackerOn(worktree)) {
+    if (FROM_HOOKS.has(cmd)) return { ok: false, reason: "tracker desligado" };
+    fail("tracker desligado (tracker.enabled não é true no .devflow.yaml)");
+  }
+  return HANDLERS[cmd](ctx, a);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const argv = process.argv.slice(2);
+  main(argv)
+    .then((r) => { process.stdout.write(`${JSON.stringify(r, null, 2)}\n`); })
+    .catch((e) => {
+      process.stderr.write(`progress: ${e?.message ?? e}\n`);
+      process.exit(e instanceof CliError ? e.code : 1);
+    });
+}
