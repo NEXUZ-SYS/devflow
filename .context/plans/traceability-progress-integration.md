@@ -1,0 +1,222 @@
+---
+type: plan
+name: Rastreabilidade de execução com tracker externo
+description: Todo commit num projeto com o tracker ligado vira um Progresso rastreável até a tarefa, a sprint e os ancestrais num tracker externo, via porta MCP + Skill (ADR-015), sem bloquear o commit e sem escrever no tracker sem aprovação.
+planSlug: traceability-progress-integration
+summary: "Porta de tracker MCP + Skill (ADR-015). Núcleo vendor-neutral valida por schema o contrato de 4 operações (describe, resolve, create_anchor, push). Ledger append-only em .context/runtime/progress/, fora do git, alimentado por shim post-commit + post-rewrite: amend e rebase não duplicam registro remoto. Aprovação e impressão digital viram eventos no ledger (described → approved → escrita), então nada é registrado como escrita sem aprovação do mesmo plano. Servidor MCP escolhido explicitamente; cronômetro opt-in. Fase 1 (tasks 1-15) é núcleo testável sem ERP; fase 2 (tasks 16-18) é o adaptador Odoo 17 e spikes em cópia de teste. 18 tasks, 17 test-first e 1 spike manual."
+agents:
+  - type: "backend-specialist"
+    role: "Libs do Progresso, CLI, protocolo de sync, doctor, registro de hashes e mapa do Odoo"
+  - type: "devops-specialist"
+    role: "Shim de git hook, instalador com core.hooksPath, hooks do plugin e spikes em cópia de teste"
+  - type: "test-writer"
+    role: "Adaptador falso e e2e do ciclo completo sem duplicata"
+  - type: "documentation-writer"
+    role: "Skills progress-ops, tracker-sync, tracker-fake, tracker-odoo e o comando devflow-progress"
+  - type: "feature-developer"
+    role: "Fiação em config, project-init e nas fases V e C"
+  - type: "security-auditor"
+    role: "Gate de aprovação, impressão digital, contenção de dado do tracker e redação"
+  - type: "performance-optimizer"
+    role: "Custo por chamada nos hooks post-tool-use e session-start"
+  - type: "code-reviewer"
+    role: "Revisão do plano e das 18 tasks contra a spec e a ADR-015"
+docs:
+  - "project-overview.md"
+  - "development-workflow.md"
+  - "testing-strategy.md"
+phases:
+  - id: "phase-1"
+    name: "Planning"
+    prevc: "P"
+    required_sensors: ["lint"]
+    summary: "Spec aprovada e enriquecida pela revisão de viabilidade, ADR-015 criada e plano de 18 tasks escrito contra o código real da v3.4.0."
+    deliverables:
+      - "docs/superpowers/specs/2026-09-10-traceability-progress-integration-design.md"
+      - "docs/superpowers/plans/2026-09-10-traceability-progress-integration.md"
+      - ".context/engineering/adrs/015-tracker-mcp-skill-port-v1.0.0.md"
+      - "18 tasks: 17 test-first e 1 spike manual; sem placeholder proibido"
+    steps:
+      - order: 1
+        description: "Brainstorming: 10 decisões fechadas (D1-D10) e schema real do Odoo 17 inspecionado em somente leitura"
+        assignee: "architect-specialist"
+        deliverables:
+          - "spec aprovada"
+      - order: 2
+        description: "Revisão de viabilidade contra o código e o git (sonda de hooks no git 2.43.0) e ADR-015 enxuta"
+        assignee: "architect-specialist"
+        deliverables:
+          - "spec enriquecida; ADR-015 com audit 13/13"
+      - order: 3
+        description: "Plano de 18 tasks com código real, interfaces por task e cobertura da spec"
+        assignee: "architect-specialist"
+        deliverables:
+          - "plano aprovado pelo operador"
+  - id: "phase-2"
+    name: "Review"
+    prevc: "R"
+    required_sensors: ["lint"]
+    summary: "Revisar o plano contra os pontos de risco antes de escrever código."
+    deliverables:
+      - "veredito do security-auditor sobre o gate de aprovação e a contenção"
+      - "veredito do devops-specialist sobre shim e instalador"
+      - "veredito do code-reviewer sobre cobertura e desvios"
+    steps:
+      - order: 1
+        description: "Gate: o encadeamento described → approved → escrita é suficiente? Existe caminho de escrita no tracker que escape do ledger?"
+        assignee: "security-auditor"
+        deliverables:
+          - "decisão registrada"
+      - order: 2
+        description: "Shim e instalador: exit 0 em todos os caminhos, core.hooksPath, encadeamento com hook alheio e a mudança de destino do post-merge sob husky"
+        assignee: "devops-specialist"
+        deliverables:
+          - "veredito sobre o shim e a regressão do auto-mine"
+      - order: 3
+        description: "Contenção: moldura UNTRUSTED_TRACKER_DATA, allowlist, redação do subject; nome vindo do tracker nunca vira instrução"
+        assignee: "security-auditor"
+        deliverables:
+          - "veredito sobre contenção e redação"
+      - order: 4
+        description: "Custo nos hooks: post-tool-use a cada chamada (grep, date, git) e session-start (timeout 1 node)"
+        assignee: "performance-optimizer"
+        deliverables:
+          - "decisão sobre custo e limites"
+      - order: 5
+        description: "Cobertura da spec e os 4 desvios declarados no plano"
+        assignee: "code-reviewer"
+        deliverables:
+          - "tabela de cobertura conferida"
+  - id: "phase-3"
+    name: "Execution"
+    prevc: "E"
+    required_sensors: ["lint", "unit"]
+    summary: "Implementar as 18 tasks em ordem, RED-GREEN-REFACTOR, um commit por task. A Task 18 depende da cópia de teste do Odoo 17 fornecida pelo operador."
+    deliverables:
+      - "scripts/lib/progress-{ledger,classify,timing,contract,git,sync}.mjs e scripts/lib/tracker-map.mjs"
+      - "scripts/progress-cli.mjs e scripts/tracker-fake.mjs"
+      - "assets/tracker/hooks/devflow-progress-hook.sh; install-git-hook.sh generalizado; uninstall-git-hook.sh"
+      - "readTracker() no parser único; chaves progress e tracker no context-paths"
+      - "checks tracker-mcp e tracker-hook; git-hooks lendo core.hooksPath"
+      - "skills progress-ops, tracker-sync, tracker-fake, tracker-odoo; comando devflow-progress"
+      - "assets/tracker/odoo.map.yaml validado contra o schema real"
+    steps:
+      - order: 1
+        description: "Tasks 1-6: config, ledger, classificação, cronômetro, contrato e fatos do git"
+        assignee: "backend-specialist"
+        deliverables:
+          - "libs puras com guard de fornecedor e de pureza"
+      - order: 2
+        description: "Task 7: shim post-commit/post-rewrite e instalador com --git-path hooks"
+        assignee: "devops-specialist"
+        deliverables:
+          - "amend e rebase provados sem duplicata; regressão do auto-mine verde"
+      - order: 3
+        description: "Tasks 8-11: CLI, protocolo de sync, adaptador falso com e2e e hooks do plugin"
+        assignee: "backend-specialist"
+        deliverables:
+          - "ciclo completo e2e sem duplicata; fail-closed por impressão digital"
+      - order: 4
+        description: "Tasks 12-15: doctor, registro de hashes, skills, comando e fiação nos fluxos"
+        assignee: "feature-developer"
+        deliverables:
+          - "guards de menu e de manifesto verdes"
+      - order: 5
+        description: "Tasks 16-18: mapa do Odoo 17, skill tracker-odoo e spikes em cópia de teste"
+        assignee: "backend-specialist"
+        deliverables:
+          - "resultado dos spikes registrado na spec"
+  - id: "phase-4"
+    name: "Validation"
+    prevc: "V"
+    required_sensors: ["lint", "unit", "integration", "e2e"]
+    summary: "Os quatro sinais observados no ledger e as invariantes da ADR-015 provadas."
+    deliverables:
+      - "run-lint, run-unit, run-integration e run-e2e observados com exit 0"
+      - "nenhuma escrita registrada sem approved; nenhum approved sem described"
+      - "núcleo sem nome de fornecedor; shim sem config e sem node"
+    steps:
+      - order: 1
+        description: "Rodar os quatro runners e registrar no ledger do contrato verify"
+        assignee: "test-writer"
+        deliverables:
+          - "quatro sinais observados"
+      - order: 2
+        description: "Conferir a cobertura da spec e os desvios declarados contra as tasks entregues"
+        assignee: "code-reviewer"
+        deliverables:
+          - "tabela de cobertura conferida"
+      - order: 3
+        description: "Auditar a implementação contra os guardrails e o enforcement da ADR-015"
+        assignee: "security-auditor"
+        deliverables:
+          - "veredito de segurança"
+  - id: "phase-5"
+    name: "Confirmation"
+    prevc: "C"
+    required_sensors: ["lint"]
+    summary: "Finalizar a branch, atualizar a documentação e sinalizar o release pela pipeline."
+    deliverables:
+      - "README e CHANGELOG atualizados"
+      - "PR mergeado"
+      - "sinalização do release (versioning: pipeline)"
+    steps:
+      - order: 1
+        description: "Documentação e changelog da feature"
+        assignee: "documentation-writer"
+        deliverables:
+          - "README e CHANGELOG"
+      - order: 2
+        description: "Finalizar a branch conforme o autoFinish do .devflow.yaml"
+        assignee: "devops-specialist"
+        deliverables:
+          - "merge e sinalização do release"
+generated: "2026-09-11"
+status: filled
+progress: 0
+scaffoldVersion: "2.0.0"
+lastUpdated: "2026-09-11T12:19:36.113Z"
+---
+
+# Rastreabilidade de execução com tracker externo
+
+> **Plano detalhado (fonte da verdade para execução):** `docs/superpowers/plans/2026-09-10-traceability-progress-integration.md`
+> **Spec:** `docs/superpowers/specs/2026-09-10-traceability-progress-integration-design.md`
+> **Decisão:** ADR-015 (`.context/engineering/adrs/015-tracker-mcp-skill-port-v1.0.0.md`, `status: Proposto`)
+
+## Task Snapshot
+
+- **Objetivo:** num projeto com o tracker ligado, todo commit vira um Progresso rastreável até a tarefa, a sprint e os ancestrais no tracker externo.
+- **Sinal de sucesso:** no e2e com o adaptador falso, 3 commits + um `--amend` viram 3 Progressos, sobem aprovados e ficam `synced`. Repetir o push não cria registro novo, e um amend depois do sync não reabre nada. Com impressão digital divergente, nada é aprovado nem escrito.
+- **Origem:** o fluxo de `docs/.ai/` (Épico → Sprint → Estória → Progresso → Commit), com o Odoo 17 interno no lugar do Notion.
+
+## Restrições globais
+
+| Restrição | Por quê |
+|---|---|
+| Nada é registrado como escrita no tracker sem `approved` do mesmo plano | a aprovação vira fato no ledger, não só prosa na skill |
+| `approved` exige `described` (impressão digital) | um servidor MCP errado nunca chega a escrever |
+| Núcleo sem nome de fornecedor | trackers novos entram como skill, sem mudar o núcleo (ADR-015) |
+| Shim: exit 0, sem node, sem config, sem texto livre | um bug na rastreabilidade não pode impedir um commit |
+| Ledger em `.context/runtime/`, fora do git | hook que grava arquivo versionado suja a árvore a cada commit |
+| Chave de idempotência pelo hash original, seguida por `rewritten` | amend e rebase disparam `post-commit` de novo (provado no git 2.43.0) |
+| `.devflow.yaml` só pelo parser único | ADR-011 |
+| Testes de git em tmpdir, com HOME e GIT_CONFIG_* isolados | nunca mutar diretório versionado |
+| Tasks não fazem `gh`, PR, push nem merge | isso é da fase C |
+
+## Fora de escopo
+
+- Adaptador Notion (fase 3, ciclo próprio).
+- `state → 1_done` no merge e `pr_uri`, que ficam na camada de finalização.
+- Auto-update do mapa pelo context-sync; poda de `anchors.json`; rotação do ledger.
+- `contract` do harness no `enrich-auto`.
+
+## Evidência a coletar
+
+- Quatro runners com exit 0, registrados no ledger do contrato `verify:`.
+- O e2e `tests/e2e/progress-cycle.e2e.test.mjs` verde, provando zero duplicata.
+- A seção "Resultado dos spikes" na spec, com a evidência literal de cada spike.
+
+## Execution History
+
+> Last updated: 2026-09-11T12:19:36.113Z | Progress: 0%
