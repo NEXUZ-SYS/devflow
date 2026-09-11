@@ -2,7 +2,7 @@
 
 **Data:** 2026-09-10
 **Workflow PREVC:** `traceability-progress-integration` · **Escala:** LARGE · **Autonomia:** supervised
-**Status:** spec aprovada no brainstorming; aguardando revisão escrita
+**Status:** spec aprovada; enriquecida pela revisão de viabilidade (Planning, Step 3) — ver "Achados da revisão de viabilidade"
 **Origem da ideia:** `docs/.ai/` — `README.md`, `manuais/workflow.md`, `progressos/QUICK_START.md`, `notion-databases-reference.md`
 
 ---
@@ -72,13 +72,15 @@ hierarquia no repositório e sem escrever no tracker sem aprovação humana.
 ### Visão geral
 
 ```
-git commit ──► post-commit (shim) ──► ledger.jsonl ◄── progress-ops (enrich pelo PREVC)
-                                          │
-                   /devflow:devflow-progress sync   ou   on-finish
-                                          │
-                               tracker-sync (vendor-neutral: fold, aprovação, schema)
-                                          │  4 operações
-                               tracker-<adapter> (skill) ──► servidor MCP ──► tracker
+git commit / --amend / rebase ──► shim post-commit + post-rewrite ──► ledger.jsonl
+                                                                        ▲
+                                              progress-ops (enrich pelo PREVC)
+                                                                        │
+                           /devflow:devflow-progress sync   ou   on-finish
+                                                                        │
+                                  tracker-sync (vendor-neutral: fold, aprovação, schema)
+                                                                        │  4 operações
+                                  tracker-<adapter> (skill) ──► servidor MCP ──► tracker
 ```
 
 O núcleo nunca nomeia um fornecedor. Só a skill adaptadora conhece nomes de modelo e de ferramenta.
@@ -101,11 +103,14 @@ Chaves novas em `context-paths.mjs`: `progress` e `tracker` — nenhum caminho h
 
 O ledger nunca é reescrito. Cada linha é um evento, e um **Progresso** é o *fold* de todos os
 eventos com a mesma chave. A chave é `kind:hash` para commits (`kind ∈ commit | milestone |
-daily | note`) e um id gerado para eventos sem commit.
+daily | note`) e um id gerado para eventos sem commit. O `hash` da chave é o **primeiro**
+observado: quando o histórico é reescrito, os eventos `rewritten` ligam o hash novo ao antigo e
+o fold mantém a chave original — o Progresso segue o trabalho, não o objeto do git.
 
 | Evento | Quem escreve | Campos |
 |---|---|---|
 | `observed` | shim `post-commit` | `hash`, `branch`, `ts` — **nenhum texto livre** |
+| `rewritten` | shim `post-rewrite` | pares `from → to` que o git entrega em `--amend` e rebase |
 | `enrich` | `progress-ops`, quando o commit sai do PREVC | `prevc.workflow`, `prevc.phase`, `prevc.contract`, escala |
 | `note` / `milestone` / `daily` | `devflow-progress` | título, descrição |
 | `time` | `tracker-sync`, na aprovação | `agent_active_s`, `elapsed_net_s`, `confirmed_h` |
@@ -210,10 +215,11 @@ create; senão, apenas vincula.
 
 ### Idempotência
 
-O pior risco da integração é duplicar registro no tracker. A chave `kind:hash` é estável; antes
-de criar, o adaptador **procura pela chave** (no Odoo, o `ref` do timesheet). Se achar, reconcilia
-gravando o `remote_ref` existente. Isso cobre o caso de o push dar certo no tracker e a gravação
-do evento `synced` falhar logo em seguida.
+O pior risco da integração é duplicar registro no tracker. A chave `kind:hash` é estável — e
+continua estável sob `--amend` e rebase, porque o fold segue os eventos `rewritten` até o hash
+original. Antes de criar, o adaptador **procura pela chave** (no Odoo, o `ref` do timesheet). Se
+achar, reconcilia gravando o `remote_ref` existente. Isso cobre o caso de o push dar certo no
+tracker e a gravação do evento `synced` falhar logo em seguida.
 
 ### Seleção do servidor MCP e impressão digital
 
@@ -221,7 +227,7 @@ do evento `synced` falhar logo em seguida.
 tracker:
   enabled: false              # opt-in, sempre
   adapter: odoo               # odoo | notion | fake | nome de skill própria
-  mcpServer: odoo-interno     # nome EXATO de uma entrada do .mcp.json; só [A-Za-z0-9_-]
+  mcpServer: MCP_interno      # nome EXATO de uma entrada do .mcp.json; só [A-Za-z0-9_-]
   expect:
     database: odoo-17         # gravado pelo init depois de confirmado
   sync: on-finish             # on-finish | manual
@@ -245,15 +251,17 @@ molde de `readVerify` e `readStandardsMaterialize`.
 
 ### Gatilhos
 
-**Shim `post-commit`.** Script fixo, copiado verbatim, que descobre a raiz em tempo de execução
-(`git rev-parse --show-toplevel`) e anexa um evento `observed`. Regras:
+**Shim de git hook.** Script fixo, copiado verbatim, que descobre a raiz em tempo de execução
+(`git rev-parse --show-toplevel`) e anexa um evento. Regras:
 
+- é instalado como `post-commit` **e** `post-rewrite` — o segundo recebe do git o mapa dos hashes
+  reescritos por `--amend` e rebase;
 - sai **sempre com `exit 0`** — qualquer erro é no-op;
 - não depende do caminho do plugin (que muda a cada versão), de node nem da config;
 - presença do hook ⇔ tracker ligado: `init` e `config` instalam e removem; o `doctor` aponta divergência;
-- respeita `core.hooksPath` (husky, lefthook);
-- **nunca sobrescreve** um `post-commit` existente — reporta e mostra a linha para encadear
-  manualmente (ADR-012).
+- respeita `core.hooksPath` (husky, lefthook): o destino vem de `git rev-parse --git-path hooks`;
+- **nunca sobrescreve** um hook existente de terceiros — reporta e mostra a linha para encadear
+  manualmente (ADR-012; mesmo comportamento do instalador do `post-merge`).
 
 Git hook é client-side, por isso independe do provedor (GitHub, GitLab, Bitbucket, Gitea).
 Commits feitos no servidor não o disparam.
@@ -263,22 +271,33 @@ anexa um evento `enrich` com fase, workflow, contrato e escala.
 
 **`/devflow:devflow-progress`.** Subcomandos `sync`, `note`, `milestone`, `daily` e `status`.
 
-**`on-finish`.** Dispara ao fim do workflow: na fase C quando ela existe (MEDIUM/LARGE) e ao
-concluir a V quando não existe (QUICK/SMALL). Commits sem workflow só sobem por `sync` manual.
-O sync **nunca roda sem humano**: em `autonomy: autonomous`, `on-finish` apenas reporta a fila pendente.
+**`on-finish`.** Dispara ao fim do workflow: na fase C quando ela existe (MEDIUM/LARGE), depois do
+merge, e ao concluir a V quando não existe (QUICK/SMALL). Commits sem workflow só sobem por `sync`
+manual. O sync **nunca roda sem humano**: em `autonomy: autonomous`, `on-finish` apenas reporta a
+fila pendente. Com `autoFinish: true`, o finish do git segue sem pausa; a aprovação do tracker é
+um gate separado, que acontece depois dele.
 
 ### Tela de aprovação
 
 Mostra, antes de qualquer escrita: o que será **criado** (modelo e campos exatos), o que será
 **vinculado**, a **identidade** — "será criado como: \<usuário da sessão\>", com aviso quando
-difere do autor do git — e, por Progresso, os dois tempos e o campo de confirmação. Ações:
-aprovar, editar, pular o lote, cancelar. Hora não confirmada vai vazia; o DevFlow não inventa número.
+difere do autor do git — e, por Progresso, os dois tempos e o campo de confirmação. Progressos com
+o mesmo `git patch-id --stable` aparecem agrupados e marcados como possível duplicata (é o que
+denuncia um cherry-pick). Ações: aprovar, editar, pular o lote, cancelar. Hora não confirmada vai
+vazia; o DevFlow não inventa número.
 
 ### Cronômetro
 
 Com `timing.enabled`, o `SessionStart` lê a config pela lib e materializa um marcador em
-`runtime/progress/`. O `PostToolUse` só confere se o marcador existe e anexa um carimbo
-(branch + timestamp) — nenhum parse de config por chamada de ferramenta.
+`runtime/progress/` (mesmo padrão do bloco de retomada: `timeout 1 node …`, fail-safe). O carimbo
+(branch + timestamp) é anexado pelo hook `post-tool-use` **que já existe**, só depois de conferir
+que o marcador existe — nenhum parse de config por chamada de ferramenta.
+
+A escolha por não registrar uma entrada nova de `PostToolUse` com matcher amplo é deliberada:
+quem não liga o cronômetro não paga um processo a mais por chamada de ferramenta. O custo é de
+alcance: o matcher atual (`TaskUpdate|Edit|Write|Bash`) não vê `Read` nem chamadas MCP. As rajadas
+de trabalho continuam delimitadas pelos Edit e Bash, então o efeito no número é pequeno — e ele
+já é confirmado por uma pessoa.
 
 - `agent_active_s` — soma dos intervalos menores que 60 s entre carimbos consecutivos (a mesma
   rajada de ferramentas). **Observado.**
@@ -293,14 +312,41 @@ heurística, e por isso o número final é sempre confirmado por uma pessoa.
 | Tipo | Nome |
 |---|---|
 | comando | `commands/devflow-progress.md` |
-| skill | `progress-ops`, `tracker-sync`, `tracker-odoo`, `tracker-notion`, `tracker-fake` — todas `user-invocable: false` |
-| lib | `scripts/lib/progress-ledger.mjs` (append, fold, schema, idempotência) |
-| hook | shim `post-commit`; carimbo no `PostToolUse` |
+| skill | `progress-ops`, `tracker-sync`, `tracker-odoo`, `tracker-notion`, `tracker-fake` — todas `user-invocable: false`, registradas em `skills/MANIFEST.txt` |
+| lib | `scripts/lib/progress-ledger.mjs` (append, fold com `rewritten`, schema, idempotência, patch-id) |
+| hook | shim `post-commit` + `post-rewrite` em `assets/tracker/hooks/`; carimbo no `post-tool-use` existente |
+| instalador | `scripts/install-git-hook.sh` generalizado: nome do hook, fonte e marcador por argumento; destino por `--git-path hooks` |
 | config | `readTracker()` em `devflow-config.mjs`; chaves `progress` e `tracker` em `context-paths.mjs` |
-| asset | mapa default `odoo.map.yaml` (e `notion.map.yaml` na fase 3) |
+| asset | mapa default `assets/tracker/odoo.map.yaml` (e `notion.map.yaml` na fase 3) |
+| registro | família nova em `gen-known-hashes.mjs` para `assets/tracker/**` (`.yaml` + `.sh`), no molde de `scaffoldFiles` |
 | integrações | `project-init`, `config`, `doctor`, `prevc-validation` e `prevc-confirmation` (on-finish) |
 
 O comando segue a convenção `devflow-*`, guardada por `tests/integration/test-slash-menu-ordering.mjs`.
+
+## Achados da revisão de viabilidade
+
+Revisão contra o código real e contra o git, feita no Step 3 do Planning:
+
+| Achado | Evidência | Efeito no design |
+|---|---|---|
+| Reescrever histórico duplicaria Progresso | sonda em repositório descartável, git 2.43.0: `--amend` e rebase disparam `post-commit` para cada commit novo **e** `post-rewrite` com o mapa antigo→novo; cherry-pick dispara só `post-commit`; `merge --no-ff` dispara só `post-merge` | shim também em `post-rewrite`; evento `rewritten`; fold pela chave original; agrupamento por `patch-id` para cherry-pick |
+| O instalador de git hook ignora `core.hooksPath` | com `core.hooksPath=.husky`, `git rev-parse --git-dir` continua devolvendo `.git/hooks`; `--git-path hooks` devolve `.husky` | instalador generalizado usa `--git-path hooks`. Corrige também o `post-merge` do auto-mine, hoje gravado onde o git não lê em projeto com husky |
+| `post-tool-use` só vê 4 ferramentas | matcher `TaskUpdate\|Edit\|Write\|Bash` em `hooks/hooks.json`; hook `async: true` | carimbo no hook existente; limitação documentada no cronômetro |
+| O parser único é puro por contrato | `tests/lib/devflow-config-pure.test.mjs`: só `node:fs` e `./frontmatter.mjs`, sem `process.env` | `readTracker()` usa `parseYaml`, como `readVerify` |
+| Skill nova precisa de registro | guard AC4 de `tests/integration/test-profile-skills-not-registered.mjs` exige `skills/MANIFEST.txt` | 5 skills novas no manifesto |
+| Asset verbatim precisa de proveniência | `gen-known-hashes.mjs` só indexa as raízes declaradas | família nova para `assets/tracker/**` |
+
+**Compatibilidade com os modos de operação:**
+
+| Modo | O que funciona |
+|---|---|
+| Full | tudo; o `enrich` carrega o contrato do harness |
+| Lite | tudo; o `enrich` carrega fase e workflow, sem contrato (não há harness) |
+| Minimal | shim, ledger, `devflow-progress` e sync; sem `enrich` (não há PREVC) |
+
+**Fora do escopo, registrado como follow-up:** o `post-merge` do auto-mine lê o `.devflow.yaml`
+com grep/awk, fora do parser único (ADR-011). Hook copiado para `.git/hooks` não alcança a lib do
+plugin, então o conserto não é trivial e não pertence a esta feature.
 
 ## Segurança
 
@@ -309,8 +355,9 @@ O comando segue a convenção `devflow-*`, guardada por `tests/integration/test-
 - **Dado do tracker é não-confiável.** Nomes e descrições são escritos por outras pessoas. Entram
   emoldurados em `<UNTRUSTED_TRACKER_DATA>`, com allowlist nos campos de vocabulário fechado
   (estado, tipo), e nunca viram instrução (ADR-014).
-- **Redação antes de enviar.** O subject lido do git passa pelo redator que o instinct system já
-  tem antes de ir ao tracker; a tela de aprovação mostra o texto já redigido (ADR-005).
+- **Redação antes de enviar.** O subject lido do git passa pelo `redact()` de
+  `scripts/lib/instinct-redact.mjs` antes de ir ao tracker; a tela de aprovação mostra o texto já
+  redigido (ADR-005).
 - **O adaptador só recebe metadados de commit** — nunca conteúdo de arquivo nem diff.
 - **Fail-closed em dois pontos:** impressão digital divergente e JSON fora do schema. Nos dois,
   nada é escrito.
@@ -324,7 +371,10 @@ O comando segue a convenção `devflow-*`, guardada por `tests/integration/test-
 | MCP fora do ar, adaptador ausente, `enabled: false` | ledger acumula; sync reporta e para; commit nunca bloqueia |
 | JSON do adaptador fora do schema | lote inteiro falha; nada escrito |
 | push falha em parte do lote | erro por registro; os que passaram ficam `synced` |
-| `--amend` ou rebase | antes de subir, `git cat-file -e <hash>`; sumiu e está pendente → `orphaned`, não sobe; já sincronizado → fica |
+| `--amend` ou rebase | o git dispara `post-commit` para cada commit reescrito **e** `post-rewrite` com o mapa; o fold une os dois sob a chave original, sem Progresso novo e sem hora duplicada |
+| cherry-pick | commit novo, sem mapa no git; a tela de aprovação agrupa pelo `patch-id` e marca possível duplicata |
+| merge local (`--no-ff`) | só dispara `post-merge`; não gera Progresso — merge não é trabalho |
+| hash sumiu sem `rewritten` (reset, branch apagada) | antes de subir, `git cat-file -e <hash>`; pendente → `orphaned`, não sobe; já sincronizado → fica |
 | branch deletada | entrada morta em `anchors.json`; poda por rotina |
 | impressão digital diverge | fail-closed |
 | campo `required` ausente no schema | `describe` falha antes de qualquer escrita |
@@ -332,13 +382,14 @@ O comando segue a convenção `devflow-*`, guardada por `tests/integration/test-
 ## Testes
 
 **Nenhum teste toca um tracker real.** O contrato permite o adaptador `tracker-fake`, que responde
-do disco; é ele que roda na CI.
+do disco; é ele que roda na CI. Todo teste que cria repositório git usa tmpdir, com `HOME` e
+`GIT_CONFIG_*` isolados (molde de `tests/e2e/finalize-helpers.e2e.test.mjs`).
 
 | Nível | Cobre |
 |---|---|
-| unit | fold do ledger; chave de idempotência; schema de retorno; derivação de tag e de tipo; `readTracker()` (charset do `mcpServer`, defaults, opt-in); agregação do cronômetro com os dois limiares; redação do subject |
-| integration | instalação do shim respeitando `core.hooksPath` e sem sobrescrever hook existente; shim grava só `observed`, sem texto livre, e sai 0 mesmo com erro; `enrich` por hash; reconciliação por idempotência; fail-closed por impressão digital e por schema; escolha timesheet × chatter por capacidade; `on-finish` na V (QUICK/SMALL) e na C (MEDIUM+); `autonomous` nunca sincroniza |
-| e2e | ciclo completo com `tracker-fake`: branch nova → 3 commits → `sync` → aprovação → `synced`; caminho degradado com adaptador ausente |
+| unit | fold do ledger (com e sem `rewritten`); chave de idempotência; schema de retorno; derivação de tag e de tipo; `readTracker()` (charset do `mcpServer`, defaults, opt-in, comentário inline); agregação do cronômetro com os dois limiares; redação do subject |
+| integration | instalação do shim respeitando `core.hooksPath` e sem sobrescrever hook de terceiros; shim grava só `observed`/`rewritten`, sem texto livre, e sai 0 mesmo com erro; `--amend` e rebase não geram Progresso novo; cherry-pick agrupado por `patch-id`; `enrich` por hash; reconciliação por idempotência; fail-closed por impressão digital e por schema; escolha timesheet × chatter por capacidade; `on-finish` na V (QUICK/SMALL) e na C (MEDIUM+); `autonomous` nunca sincroniza; regressão do instalador do `post-merge` sob `core.hooksPath`; registro de hashes cobre `assets/tracker/**` |
+| e2e | ciclo completo com `tracker-fake`: branch nova → 3 commits → `--amend` → `sync` → aprovação → `synced`, sem duplicata; caminho degradado com adaptador ausente |
 
 `requiredSignals: [unit, integration, e2e, lint]` — `e2e` porque a feature toca git hook e CLI.
 
@@ -353,7 +404,7 @@ do disco; é ele que roda na CI.
 
 | Fase | Entrega |
 |---|---|
-| 1 | Núcleo: ledger, shim, enriquecimento, cronômetro, `readTracker`, `devflow-progress`, `tracker-sync`, contrato, `tracker-fake`, `init`/`config`/`doctor`, `on-finish` |
+| 1 | Núcleo: ledger, shim, instalador, enriquecimento, cronômetro, `readTracker`, `devflow-progress`, `tracker-sync`, contrato, `tracker-fake`, `init`/`config`/`doctor`, `on-finish` |
 | 2 | Adaptador Odoo: `tracker-odoo`, mapa default, spikes |
 | 3 | Adaptador Notion: `tracker-notion`, mapa default |
 
@@ -373,14 +424,14 @@ ciclo próprio de plano, reusando o contrato já provado pelo `tracker-fake` e p
 
 ## ADRs
 
-Decisão nova, sem ADR correspondente: tracker externo como porta **MCP + Skill**, com ledger
-local-first, âncora no commit e escrita só sob aprovação. Relações com as existentes:
+Decisão nova registrada como ADR-015 (porta de tracker **MCP + Skill**, com ledger local-first,
+âncora no commit e escrita só sob aprovação). Ela governa a evolução **do plugin**: não é
+distribuída aos projetos-cliente, onde as mesmas invariantes valem porque estão no código e nos
+testes. Relações com as existentes:
 
 - estende a **ADR-005** (o cronômetro é consumidor de observação local);
 - alinhada às **ADR-004, 006, 011, 012, 013 e 014** (sem credencial; paths pelo resolver; parser
   único; verbatim; observar em vez de afirmar; dado externo não-confiável).
-
-A oferta de registrar a ADR acontece no Step 3.5 do planning, antes do plano.
 
 ## Riscos
 
@@ -390,6 +441,7 @@ A oferta de registrar a ADR acontece no Step 3.5 do planning, antes do plano.
 | Spike 2 falha (`amount` não é calculado) | Progresso cai para o chatter, com horas no texto, até resolver |
 | Estimativa de tempo imprecisa | sempre rotulada e confirmada por uma pessoa |
 | Hook esquecido num clone novo | `doctor` detecta tracker ligado sem hook |
-| Custo do `PostToolUse` | marcador em `runtime/`; sem parse de config por chamada |
+| Custo do `PostToolUse` | carimbo no hook existente, depois de um `[ -f marcador ]`; sem parse de config por chamada |
+| Instalador generalizado muda onde o `post-merge` é gravado em projeto com husky | é a correção de um bug (hoje o hook fica onde o git não lê); coberta por teste de regressão |
 | Não existir cópia de teste do Odoo 17 | bloqueia só os spikes da fase 2, não o núcleo |
 | Mapa específico da Nexuz vazar para o default | default só com campos opcionais descobertos por schema; constantes ficam no projeto |
