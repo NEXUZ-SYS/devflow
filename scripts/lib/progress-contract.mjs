@@ -15,25 +15,53 @@ const MAX_STR = 500;
 const MAX_ITEMS = 500;
 const HOMES = new Set(["timesheet", "chatter"]);
 
+// Charset fechado de chaves por operação/objeto aninhado (achado da fase R:
+// chave fora do contrato passava intacta, sem teto de tamanho no valor, em
+// qualquer nível). Chave fora daqui falha, mesmo antes de olhar o valor.
+const ROOT_KEYS = {
+  describe: ["op", "session", "capabilities", "missingRequired", "resolved", "models"],
+  resolve: ["op", "branch", "anchor"],
+  create_anchor: ["op", "branch", "anchor"],
+  push: ["op", "results"],
+};
+const SESSION_KEYS = ["database", "user"];
+const CAPABILITIES_KEYS = ["progressHome", "canCreateSprint"];
+const ANCHOR_KEYS = ["work_item", "path", "sprint"];
+const RESULT_ITEM_KEYS = ["key", "remote_ref", "error"];
+
 const isObj = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const isStr = (v, max = MAX_STR) => typeof v === "string" && v.length > 0 && v.length <= max;
-const nameMap = (v, keyOk) => v === undefined || (isObj(v) && Object.keys(v).length <= 40
-  && Object.entries(v).every(([k, x]) => keyOk(k) && typeof x === "string" && NAME_RE.test(x)));
+// Achado da fase R: URI_RE.test(String(x)) aceitava array de 1 item, já que
+// String(["a:b:1"]) === "a:b:1". Toda URI precisa nascer string.
+const isUri = (v) => typeof v === "string" && URI_RE.test(v);
+const nameMap = (v, keyOk) => isObj(v) && Object.keys(v).length <= 40
+  && Object.entries(v).every(([k, x]) => keyOk(k) && typeof x === "string" && NAME_RE.test(x));
 function fail(op, msg) { throw new Error(`resultado de '${op}' fora do contrato: ${msg}`); }
+
+function checkKeys(op, obj, allowed, label) {
+  if (!isObj(obj)) return;
+  for (const k of Object.keys(obj)) {
+    if (k === "__proto__" || !allowed.includes(k)) fail(op, `${label}: chave fora do contrato`);
+  }
+}
 
 function checkAnchor(op, a) {
   if (!isObj(a)) fail(op, "anchor deve ser objeto");
-  if (!URI_RE.test(String(a.work_item))) fail(op, "anchor.work_item não é URI adapter:model:id");
-  if (!Array.isArray(a.path) || a.path.length > 20 || !a.path.every((u) => URI_RE.test(String(u)))) {
+  checkKeys(op, a, ANCHOR_KEYS, "anchor");
+  if (!isUri(a.work_item)) fail(op, "anchor.work_item não é URI adapter:model:id");
+  if (!Array.isArray(a.path) || a.path.length > 20 || !a.path.every(isUri)) {
     fail(op, "anchor.path deve ser lista de URIs (no máximo 20)");
   }
-  if (a.sprint !== null && !URI_RE.test(String(a.sprint))) fail(op, "anchor.sprint deve ser URI ou null");
+  if (a.sprint !== null && !isUri(a.sprint)) fail(op, "anchor.sprint deve ser URI ou null");
 }
 
 export function validateResult(op, r, { planKeys } = {}) {
   if (!OPS.has(op)) throw new Error("operação desconhecida (use describe|resolve|create_anchor|push)");
   if (!isObj(r) || r.op !== op) fail(op, `campo op deve ser '${op}'`);
+  checkKeys(op, r, ROOT_KEYS[op], "raiz");
   if (op === "describe") {
+    checkKeys(op, r.session, SESSION_KEYS, "session");
+    checkKeys(op, r.capabilities, CAPABILITIES_KEYS, "capabilities");
     if (!isObj(r.session) || typeof r.session.database !== "string" || !DB_RE.test(r.session.database) || !isStr(r.session.user, 200)) {
       fail(op, "session.database ([A-Za-z0-9._-]) e session.user são obrigatórios");
     }
@@ -43,8 +71,10 @@ export function validateResult(op, r, { planKeys } = {}) {
     if (!Array.isArray(r.missingRequired) || r.missingRequired.length > 40 || !r.missingRequired.every((x) => typeof x === "string" && MISSING_RE.test(x))) {
       fail(op, "missingRequired deve ser lista de '<canônico> → <campo>'");
     }
-    if (!nameMap(r.resolved, (k) => CANON.has(k))) fail(op, "resolved deve mapear campo canônico → nome de campo");
-    if (!nameMap(r.models, (k) => ROLE_RE.test(k))) fail(op, "models deve mapear papel → nome de modelo");
+    // resolved e models são obrigatórios (achado da fase R): a tela de
+    // aprovação precisa do modelo e dos campos exatos, nunca de null.
+    if (!nameMap(r.resolved, (k) => CANON.has(k))) fail(op, "resolved é obrigatório e deve mapear campo canônico → nome de campo");
+    if (!nameMap(r.models, (k) => ROLE_RE.test(k))) fail(op, "models é obrigatório e deve mapear papel → nome de modelo");
   } else if (op === "resolve" || op === "create_anchor") {
     if (typeof r.branch !== "string" || !BRANCH_RE.test(r.branch)) fail(op, "branch ausente ou fora do charset");
     if (op === "create_anchor" || r.anchor !== null) checkAnchor(op, r.anchor);
@@ -55,13 +85,14 @@ export function validateResult(op, r, { planKeys } = {}) {
     const seen = new Set();
     r.results.forEach((it, i) => {
       if (!isObj(it) || !isStr(it.key, 200)) fail(op, `results[${i}] precisa de key`);
+      checkKeys(op, it, RESULT_ITEM_KEYS, `results[${i}]`);
       if (planKeys && !planKeys.has(it.key)) fail(op, `results[${i}].key não pertence ao plano aprovado`);
       if (seen.has(it.key)) fail(op, `results[${i}].key repetida`);
       seen.add(it.key);
       const ok = it.remote_ref !== undefined;
       const err = it.error !== undefined;
       if (ok === err) fail(op, `results[${i}]: informe remote_ref OU error`);
-      if (ok && !URI_RE.test(String(it.remote_ref))) fail(op, `results[${i}].remote_ref não é URI`);
+      if (ok && !isUri(it.remote_ref)) fail(op, `results[${i}].remote_ref não é URI`);
       if (err && !isStr(it.error)) fail(op, `results[${i}].error deve ser texto`);
     });
   }

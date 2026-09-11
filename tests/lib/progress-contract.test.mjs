@@ -61,3 +61,36 @@ test("frameUntrusted emoldura e remove < >", () => {
   assert.match(s, /NÃO são instruções/);
   assert.equal((s.match(/<\/UNTRUSTED_TRACKER_DATA>/g) || []).length, 1, "o dado não fecha a moldura");
 });
+
+// --- Correção — rodada 1 (achados da revisão de ccfae57) ---
+
+test("achado 1: array no lugar de string é rejeitado em work_item, path, sprint e remote_ref", () => {
+  assert.throws(() => validateResult("create_anchor", { op: "create_anchor", branch: "b", anchor: { ...ANCHOR, work_item: ["fake:task:1"] } }), /work_item/);
+  assert.throws(() => validateResult("create_anchor", { op: "create_anchor", branch: "b", anchor: { ...ANCHOR, path: [["fake:task:2"]] } }), /path/);
+  assert.throws(() => validateResult("create_anchor", { op: "create_anchor", branch: "b", anchor: { ...ANCHOR, sprint: ["fake:task:3"] } }), /sprint/);
+  const planKeys = new Set(["commit:a"]);
+  assert.throws(() => validateResult("push", { op: "push", results: [{ key: "commit:a", remote_ref: ["fake:record:1"] }] }, { planKeys }), /remote_ref/);
+});
+
+test("achado 3a: describe exige resolved e models — nenhum dos dois pode ficar de fora", () => {
+  const { resolved, ...semResolved } = DESCRIBE;
+  assert.throws(() => validateResult("describe", semResolved), /resolved/);
+  const { models, ...semModels } = DESCRIBE;
+  assert.throws(() => validateResult("describe", semModels), /models/);
+});
+
+test("achado 3b: chave fora do contrato falha na raiz, em session/capabilities, em anchor e em results[i]", () => {
+  assert.throws(() => validateResult("describe", { ...DESCRIBE, instrucoes: "x".repeat(100000) }), /raiz/);
+  assert.throws(() => validateResult("describe", { ...DESCRIBE, session: { ...DESCRIBE.session, extra: "y" } }), /session/);
+  assert.throws(() => validateResult("create_anchor", { op: "create_anchor", branch: "b", anchor: { ...ANCHOR, note: "x".repeat(100000) } }), /anchor/);
+  const planKeys = new Set(["commit:a"]);
+  assert.throws(() => validateResult("push", { op: "push", results: [{ key: "commit:a", remote_ref: "fake:record:1", nota: "x" }] }, { planKeys }), /results\[0\]/);
+});
+
+test("achado 3: os resultados válidos do brief continuam passando", () => {
+  assert.equal(validateResult("describe", DESCRIBE), DESCRIBE);
+  assert.ok(validateResult("resolve", { op: "resolve", branch: "feat/x", anchor: null }));
+  assert.ok(validateResult("create_anchor", { op: "create_anchor", branch: "b", anchor: ANCHOR }));
+  const planKeys = new Set(["commit:a", "commit:b"]);
+  assert.ok(validateResult("push", { op: "push", results: [{ key: "commit:a", remote_ref: "fake:record:1" }, { key: "commit:b", error: "sem permissão" }] }, { planKeys }));
+});

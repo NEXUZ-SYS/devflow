@@ -57,3 +57,26 @@ test("gateSpec extrai ferramentas liberadas, argumento do modelo e modelos do tr
   assert.deepEqual([...g.models].sort(), ["line", "task"]);
   assert.deepEqual([...gateSpec(loadMap("adapter: fake\nfields: {}\n")).allowTools], []);
 });
+
+// --- Correção — rodada 1 (achados da revisão de ccfae57) ---
+
+test("achado 2: chave entre aspas (simples ou dupla) falha em vez de sumir em silêncio", () => {
+  assert.throws(() => loadMap('adapter: fake\nfields:\n  branch:\n    "field": x_branch\n    required: true\n'), /aspas/);
+  assert.throws(() => loadMap("adapter: fake\nfields:\n  branch:\n    field: x_branch\n    'required': true\n"), /aspas/);
+});
+
+test("achado 2: fields: duplicado falha em vez de o segundo bloco vencer em silêncio", () => {
+  const dup = "adapter: fake\nfields:\n  branch:\n    field: x_branch\n    required: true\nfields:\n  branch:\n    field: x_branch2\n";
+  assert.throws(() => loadMap(dup), /duplicada/);
+});
+
+test("achado 2: campo duplicado dentro do mesmo fields: falha", () => {
+  const dup = "adapter: fake\nfields:\n  branch:\n    field: x_branch\n    field: x_branch2\n";
+  assert.throws(() => loadMap(dup), /duplicada/);
+});
+
+test("achado de segurança: gate.allowTools só aceita ferramentas de leitura", () => {
+  assert.throws(() => loadMap("adapter: fake\nfields: {}\ngate:\n  allowTools:\n    - create_record\n"), /leitura/);
+  assert.throws(() => loadMap("adapter: fake\nfields: {}\ngate:\n  allowTools:\n    - delete_record\n"), /leitura/);
+  assert.ok(loadMap("adapter: fake\nfields: {}\ngate:\n  allowTools:\n    - search_records\n"));
+});
