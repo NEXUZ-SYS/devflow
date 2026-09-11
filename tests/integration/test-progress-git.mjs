@@ -215,4 +215,16 @@ describe("progress-git", () => {
     const withConfig = patchIds(d, [h]).get(h);
     assert.equal(withConfig, baseline, "config do usuário não pode trocar o hash associado ao patch-id");
   });
+
+  it("patchIds ignora diff.noprefix e diff.context configurados no repositório", () => {
+    const d = repo();
+    const h = commit(d, "y.txt", "feat: y");
+    const baseline = patchIds(d, [h]).get(h);
+    assert.match(baseline, /^[0-9a-f]{40}$/);
+
+    g(d, "config", "diff.noprefix", "true");
+    g(d, "config", "diff.context", "7");
+    const withConfig = patchIds(d, [h]).get(h);
+    assert.equal(withConfig, baseline, "config de diff do usuário não pode trocar o valor do patch-id");
+  });
 });

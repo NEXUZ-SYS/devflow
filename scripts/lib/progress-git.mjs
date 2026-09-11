@@ -137,8 +137,12 @@ export function patchIds(root, hashes) {
     // log.abbrevCommit=true ou format.pretty na config do usuário troca ou apaga a linha
     // "commit <hash>" que o patch-id lê para associar cada diff ao commit, e o mapa inteiro
     // some atrás da chave 000…0. --no-textconv: diff bruto, sem filtro de conversão.
-    const diff = execFileSync("git", ["-C", root, "-c", "log.abbrevCommit=false", "log", "--no-walk=unsorted", "--stdin",
-      "--format=commit %H", "-p", "--no-color", "--no-ext-diff", "--no-textconv"],
+    // -c diff.noprefix=false / diff.context=3: o patchId é identidade persistida (ledger,
+    // agrupamento de duplicatas entre sincronizações); diff.noprefix e diff.context mudam o
+    // texto do diff e, com isso, o valor do patch-id — travar os dois torna o id comparável
+    // não importa a config local de quem roda a sincronização.
+    const diff = execFileSync("git", ["-C", root, "-c", "log.abbrevCommit=false", "-c", "diff.noprefix=false", "-c", "diff.context=3",
+      "log", "--no-walk=unsorted", "--stdin", "--format=commit %H", "-p", "--no-color", "--no-ext-diff", "--no-textconv"],
       { input: `${list.join("\n")}\n`, maxBuffer: MAX_BUFFER, timeout: GIT_TIMEOUT_MS, stdio: ["pipe", "pipe", "ignore"], env });
     const out = execFileSync("git", ["-C", root, "patch-id", "--stable"],
       { input: diff, encoding: "utf-8", maxBuffer: MAX_BUFFER, timeout: GIT_TIMEOUT_MS, stdio: ["pipe", "pipe", "ignore"], env });
