@@ -37,16 +37,31 @@ const BARE_VALUE_RE = /(?:(?:basic|bearer|digest|token)[ \t]+)?\S+/iy;
 // [TOKEN] entra porque TOKEN_RE roda antes (`Authorization: Bearer eyJ…` → `[TOKEN]`).
 const PLACEHOLDER_RE = /^\[(?:REDACTED|TOKEN|EMAIL|IP|NUM)\]$/;
 
-// FORTES: redigem como segmento ou embutidas em qualquer parte do identificador
-// (CLIENT_SECRET, PGPASSWORD, MYSQL_PWD, GITHUB_TOKEN, apiKey).
-const STRONG_SUBSTRING_RE = /senha|password|passwd|pwd|secret|segredo|token|apikey/;
+// Segmentação (rodada 5): camelCase é quebrado ANTES do lowercase — `basicAuth` → basic_auth,
+// `HTTPAuth` → http_auth, `apiKeyRotation` → api_key_rotation — e depois por `[-_]`.
+// Duas regex sem quantificador (lineares).
+const CAMEL_RE = /([a-z0-9])([A-Z])/g;
+const ACRONYM_RE = /([A-Z])([A-Z][a-z])/g;
+// FORTES: redigem embutidas em qualquer parte do identificador (CLIENT_SECRET, PGPASSWORD,
+// MYSQL_PWD, GITHUB_TOKEN). Testadas na chave SEM a quebra de camelCase: a quebra só
+// insere '_', então a forma sem quebra casa tudo o que a quebrada casaria e mais
+// (`passWord`).
+const STRONG_SUBSTRING_RE = /senha|password|passwd|pwd|secret|segredo|token/;
+// `apikey` é forte E composto: como substring, só na chave JÁ quebrada — `apikey`,
+// `APIKEY_HEADER` redigem; `apiKeyRotation` (api_key_rotation) cai na regra do composto.
+const APIKEY_SUBSTRING = 'apikey';
 // `auth`/`cred`: SÓ como segmento inteiro ou composto conhecido, nunca substring —
 // `author: fulano` e `credito: 100` (pt-BR de projeto financeiro) ficam intactos.
-const WHOLE_SEGMENTS = new Set(['auth', 'cred', 'creds', 'authorization', 'credential', 'credentials']);
-// Compostos ancorados no FIM da chave (segmentos colados): `x-api-key`, `ACCESS_KEY`,
-// `aws-access`, `private_key`, `accessKey`. `access-key-rotation` não termina no composto e
-// passa. Um segmento final `id` é ignorado (`AWS_ACCESS_KEY_ID`, `private_key_id`).
-const END_COMPOUNDS = ['apikey', 'accesskey', 'awsaccess', 'privatekey'];
+const WHOLE_SEGMENTS = new Set([
+  'auth', 'cred', 'creds', 'authorization', 'credential', 'credentials', 'credencial', 'credenciais',
+]);
+// Compostos no FIM da chave (segmentos colados): `x-api-key`, `ACCESS_KEY`, `aws-access`,
+// `private_key`, `accessKey` — opcionalmente seguidos de sufixo de uma lista FECHADA
+// (`API_KEYS`, `API_KEY_PROD`, `OPENAI_API_KEY_2`, `AWS_ACCESS_KEY_ID`, `private_key_pem`).
+// `access-key-rotation` não é sufixo da lista e passa intacto.
+const SUFFIX_ALTS = 'ids?|s|\\d{1,6}|v\\d{1,6}|prod|dev|test|staging|live|old|new|b64|base64|pem';
+const SUFFIX_SEGMENT_RE = new RegExp(`^(?:${SUFFIX_ALTS})$`);
+const END_COMPOUND_RE = new RegExp(`(?:apikey|accesskey|awsaccess|privatekey)(?:${SUFFIX_ALTS})?$`);
 // FRACAS: `usuario`/`user` redigem sozinhas; `chave` nunca sozinha (`chave: estrangeira`).
 // Qualquer das três redige com um segmento qualificador (`chave-api`, `chave_de_acesso`).
 const WEAK_ALONE = new Set(['usuario', 'user']);
@@ -54,13 +69,15 @@ const WEAK = new Set(['usuario', 'user', 'chave']);
 const QUALIFIERS = new Set(['api', 'privada', 'privado', 'acesso', 'secreta', 'secreto']);
 
 function isSensitiveKey(rawKey) {
-  const key = rawKey.replace(/^-+/, '').toLowerCase();
-  if (STRONG_SUBSTRING_RE.test(key)) return true;
-  const segs = key.split(/[-_]+/).filter(Boolean);
+  const bare = rawKey.replace(/^-+/, '');
+  if (STRONG_SUBSTRING_RE.test(bare.toLowerCase())) return true;
+  const split = bare.replace(ACRONYM_RE, '$1_$2').replace(CAMEL_RE, '$1_$2').toLowerCase();
+  if (split.includes(APIKEY_SUBSTRING)) return true;
+  const segs = split.split(/[-_]+/).filter(Boolean);
   if (segs.some((s) => WHOLE_SEGMENTS.has(s))) return true;
-  const tail = segs.length > 1 && segs.at(-1) === 'id' ? segs.slice(0, -1) : segs;
-  const joined = tail.join('');
-  if (END_COMPOUNDS.some((c) => joined.endsWith(c))) return true;
+  const tail = segs.slice();
+  while (tail.length > 1 && SUFFIX_SEGMENT_RE.test(tail.at(-1))) tail.pop(); // API_KEY_PROD_2
+  if (END_COMPOUND_RE.test(tail.join(''))) return true; // …api_keys, apiKey2 (sufixo colado)
   if (segs.length === 1 && WEAK_ALONE.has(segs[0])) return true;
   return segs.some((s) => WEAK.has(s)) && segs.some((s) => QUALIFIERS.has(s));
 }

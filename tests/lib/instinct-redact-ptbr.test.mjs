@@ -211,3 +211,39 @@ test("rodada 4: esquema de Authorization e separador '=>' não deixam a credenci
   // TOKEN_RE continua valendo antes do par (placeholder inteiro não é re-redigido)
   assert.match(redact("Authorization: Bearer eyJhbGci.eyJzdWIi.SflKxwRJ"), /\[TOKEN\]/);
 });
+
+// ── Rodada 5 (regressão da rodada 4: camelCase, 'credencial' pt-BR, composto com sufixo) ──
+
+test("rodada 5: auth/cred em camelCase, credencial em pt-BR e composto seguido de sufixo são redigidos", () => {
+  const cases = [
+    ["basicAuth: SEG_R1", "basicAuth=[REDACTED]"],
+    ["authKey=SEG_R2", "authKey=[REDACTED]"],
+    ["dbCredentials=SEG_R3", "dbCredentials=[REDACTED]"],
+    ["awsCreds=SEG_R4", "awsCreds=[REDACTED]"],
+    ["clientCredentials: SEG_R5", "clientCredentials=[REDACTED]"],
+    ["credencial: SEG_R6", "credencial=[REDACTED]"],
+    ["credenciais=SEG_R7", "credenciais=[REDACTED]"],
+    ["credenciais_do_banco: SEG_R8", "credenciais_do_banco=[REDACTED]"],
+    ["API_KEYS=SEG_R9", "API_KEYS=[REDACTED]"],
+    ["api_keys: SEG_R10", "api_keys=[REDACTED]"],
+    ["API_KEY_PROD=SEG_R11", "API_KEY_PROD=[REDACTED]"],
+    ["AWS_ACCESS_KEY_PROD=SEG_R12", "AWS_ACCESS_KEY_PROD=[REDACTED]"],
+    ["OPENAI_API_KEY_2=SEG_R13", "OPENAI_API_KEY_2=[REDACTED]"],
+    // mesma quebra de camelCase com sigla antes da palavra
+    ["AWSCreds=SEG_R14", "AWSCreds=[REDACTED]"],
+    ["HTTPAuth: SEG_R15", "HTTPAuth=[REDACTED]"],
+    // apiKeys e api_keys agora têm o mesmo resultado
+    ["apiKeys=SEG_R16", "apiKeys=[REDACTED]"],
+  ];
+  for (const [input, expected] of cases) {
+    const out = redact(input);
+    assert.doesNotMatch(out, /SEG_R\d+/, `vazou: ${input} → ${out}`);
+    assert.equal(out, expected);
+  }
+});
+
+test("rodada 5: contraprova — a quebra de camelCase e os sufixos não sobre-redigem", () => {
+  for (const s of ["author: fulano", "credito: 100", "access-key-rotation: doc", "apiKeyRotation: doc", "usuario-service: novo módulo"]) {
+    assert.equal(redact(s), s);
+  }
+});
