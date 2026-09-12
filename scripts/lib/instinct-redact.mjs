@@ -11,19 +11,32 @@
 // Credencial embutida em URL: scheme://user:senha@host  (reusa heurística do projectId)
 const URLCRED_RE = /:\/\/[^/@\s:]+:[^/@\s]+@/g;
 // Par chave=valor sensível. F1: a chave pode ser um identificador UPPER_SNAKE
-// (CLIENT_SECRET, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN) — `_` é word-char, então
-// o antigo \b falhava. Usamos lookbehind de fronteira não-alfanumérica e
-// permitimos prefixo/sufixo de word-chars ao redor da palavra sensível.
+// (CLIENT_SECRET, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN) — a palavra sensível pode estar
+// embutida em qualquer lugar do identificador (substring, sem exigir fronteira exata).
 // Over-redação é segura aqui (store de observação); vazar credencial é hard-fail (ADR-005).
 // Lookahead nega placeholders já redigidos ([TOKEN] etc.).
 // F2-residual: `access[-_]?key`/`aws[-_]?access` cobrem nomes de var AWS sem secret/token
 // (ACCESS_KEY=, AWS_ACCESS=) cujo valor (secret 40c) não casa o TOKEN_RE. Específicos
 // o bastante p/ não pegar `monkey`/`keyboard`.
-// F3 (achado 4, rodada 1 de correção): "chave" só conta como segredo quando COMPOSTA
-// (chave_api, chave_secreta, api_chave, chave_privada, chave_de_acesso, …) — bare "chave"
-// aparece em contexto legítimo (chave estrangeira/primária de banco de dados) e não pode
-// virar ruído no nome da tarefa enviado ao ERP. senha/segredo/usuario continuam bare.
-const KV_RE = /(?<![A-Za-z0-9])([A-Za-z0-9_]*(?:password|passwd|pwd|secret|token|api[-_]?key|apikey|access[-_]?key|aws[-_]?access|auth|cred|credential|pgpassword|mysql_pwd|senha|chave[-_][A-Za-z0-9_]*|[A-Za-z0-9_]*[-_]chave|segredo|usuario)[A-Za-z0-9_]*)(\s*[=:]\s*)(?!\[(?:TOKEN|REDACTED|EMAIL|IP|NUM)\])(\S+)/gi;
+//
+// Achado C (rodada 2 de correção): a versão anterior decidia "é chave secreta?" DENTRO de
+// uma regex com quantificador aninhado (`[A-Za-z0-9_]*[-_]chave` dentro do `[A-Za-z0-9_]*`
+// externo), o que tinha custo ~cúbico em texto adversarial (4000 '_' chegou a 29s). A
+// captura do token agora é LINEAR (`{1,64}`, sem aninhamento) e a decisão de sensibilidade
+// é uma função pura em JS — mesma semântica já validada (F3/achado 4): "chave" sozinha e
+// "chave primária" passam intactas; chave_api/chave-api/CHAVE_API/api_chave/chave_secreta/
+// chave_privada/chave_de_acesso/minha_chave_api são redigidas; senha/token/secret/password/
+// usuario/segredo continuam bare (substring, como antes).
+const KV_TOKEN_RE = /([A-Za-z0-9_-]{1,64})(\s*[=:]\s*)(?!\[(?:TOKEN|REDACTED|EMAIL|IP|NUM)\])(\S+)/g;
+const BARE_SENSITIVE_RE = /password|passwd|pwd|secret|token|api[-_]?key|apikey|access[-_]?key|aws[-_]?access|auth|cred|credential|pgpassword|mysql_pwd|senha|segredo|usuario/i;
+const CHAVE_COMPOSED_RE = /(?:^|[-_])chave(?:[-_]|$)/i;
+function isSensitiveKey(token) {
+  if (BARE_SENSITIVE_RE.test(token)) return true;
+  if (!/chave/i.test(token)) return false;
+  const core = token.replace(/^-+/, '').replace(/-+$/, ''); // só tira decoração de flag CLI (--foo)
+  if (/^chave$/i.test(core)) return false; // "chave" bare (com ou sem --) nunca conta
+  return CHAVE_COMPOSED_RE.test(core);
+}
 // Tokens conhecidos (uma alternativa por classe de credencial real).
 const TOKEN_RE = new RegExp([
   'AKIA[0-9A-Z]{16}',                                   // AWS access key id
@@ -50,7 +63,7 @@ export function redact(text) {
   return text
     .replace(URLCRED_RE, '://[REDACTED]@')
     .replace(TOKEN_RE, '[TOKEN]')                       // antes do KV: token reconhecido → [TOKEN]
-    .replace(KV_RE, (_m, k) => `${k}=[REDACTED]`)
+    .replace(KV_TOKEN_RE, (m, k) => (isSensitiveKey(k) ? `${k}=[REDACTED]` : m))
     .replace(EMAIL_RE, '[EMAIL]')
     .replace(IPV4_RE, '[IP]')
     .replace(LONGNUM_RE, '[NUM]');

@@ -22,6 +22,12 @@ const FIRST_WINDOW_MS = 12 * 3600 * 1000;
 const REACH_MARGIN_MS = 2 * 24 * 3600 * 1000;
 const AUTONOMY = new Set(["supervised", "assisted", "autonomous"]);
 const humanTitle = (s) => String(s ?? "").replace(/^\w+(?:\([^)]*\))?!?:\s*/, "");
+// Teto ANTES de redigir (achado C, rodada 2): o assunto do commit vem do `git log` de uma
+// árvore que pode ser um clone hostil, sem teto de tamanho nenhum — mesmo com a regex de
+// redação linear, um assunto gigante ainda custaria tempo proporcional ao tamanho. Mesmo
+// teto que este arquivo já usa para outro dado não-confiável (it.error, no push).
+const MAX_REDACT_INPUT = 500;
+const capForRedact = (s) => String(s ?? "").slice(0, MAX_REDACT_INPUT);
 
 // Uma leitura do ledger + git em lote: número fixo de processos, qualquer que seja o lote.
 function snapshot(ctx, events = readEvents(ctx.root)) {
@@ -99,7 +105,7 @@ function effectiveAnchors(ctx, snap, rep) {
 function commitItem(p, info, pids) {
   return {
     key: p.key, kind: "commit", branch: p.branch, hash: p.hash, origin: p.origin, prevc: p.prevc,
-    subject: redact(info.subject), body: null, author: info.author, authorEmail: info.email, committedAt: info.committedAt,
+    subject: redact(capForRedact(info.subject)), body: null, author: info.author, authorEmail: info.email, committedAt: info.committedAt,
     tags: deriveTags(info.subject), type: deriveType(info.subject, p.branch), size: p.prevc?.scale ?? null,
     patchId: pids.get(p.hash) ?? null, time: null, reachable: true, anchor: null,
   };
@@ -166,6 +172,40 @@ export function buildPlan(ctx, { branch, includeUnreachable = false, light = fal
   };
 }
 
+// Lote aberto de um planId (achado 2, rodada 2): os eventos CRUS depois do último
+// synced/failed daquele plano — NUNCA relativo à posição de um 'described' subsequente.
+// planState() (usado por requireFresh) reseta 'approved' quando um describe mais novo
+// chega, o que é correto para frescor de CONFIG, mas errado como guarda de segurança:
+// describe é livre e repetível, então um describe extra reabriria uma aprovação que já
+// existe no lote. approvedIdx/pushPendingKeysAfter abaixo escaneiam o array cru, ignoram
+// qualquer describe no meio, e só reconhecem o fechamento por synced/failed de verdade.
+function lastClosedIndex(events, planId) {
+  let idx = -1;
+  events.forEach((e, i) => { if (e.planId === planId && (e.ev === "synced" || e.ev === "failed")) idx = i; });
+  return idx;
+}
+
+// O 'approved' vigente do lote aberto (o mais recente depois do último fechamento), ou null.
+function openBatchApproved(events, planId) {
+  const closedIdx = lastClosedIndex(events, planId);
+  let approved = null;
+  events.forEach((e, i) => { if (i > closedIdx && e.planId === planId && e.ev === "approved") approved = e; });
+  return approved;
+}
+
+// As keys que o push-request MAIS RECENTE, depois do 'approved' vigente do lote aberto,
+// efetivamente liberou (achado B, rodada 2: um push_pending de um ciclo já fechado por
+// 'failed' não pode autorizar keys no ciclo seguinte — o adaptador pode pular o
+// push-request do ciclo novo e reaproveitar um push_pending velho).
+function openBatchPushAllowed(events, planId) {
+  const closedIdx = lastClosedIndex(events, planId);
+  let approvedIdx = -1;
+  events.forEach((e, i) => { if (i > closedIdx && e.planId === planId && e.ev === "approved") approvedIdx = i; });
+  let keys = null;
+  events.forEach((e, i) => { if (i > approvedIdx && e.ev === "push_pending" && e.planId === planId) keys = e.keys; });
+  return new Set(keys ?? []);
+}
+
 function requireFresh(events, planId, cfg, { approved = false } = {}) {
   if (!PLAN_RE.test(String(planId))) fail("--plan inválido");
   const st = planState(events, planId);
@@ -189,11 +229,14 @@ export function approvePlan(ctx, planId, { hours = {}, branch, includeUnreachabl
   }
   const plan = buildPlan(ctx, { branch, includeUnreachable, light: true });
   if (plan.planId !== planId) fail(`o plano mudou (atual ${plan.planId}) — gere o sync-plan de novo`);
-  const prior = requireFresh(readEvents(root), planId, cfg);
+  const events = readEvents(root);
+  requireFresh(events, planId, cfg); // exige 'described' fresco e config batendo (frescor de CONFIG)
   // Uma aprovação em aberto (ainda não fechada por synced/failed) não pode ser substituída
   // por outra: o destino amarrado (targets) do primeiro approve tem de continuar valendo até
   // o lote fechar — reaprovar no meio do caminho é a mesma classe de achado do PoC D (achado 2).
-  if (prior.approved) {
+  // Escaneia o LOTE ABERTO cru (openBatchApproved), não o `approved` de planState: um
+  // 'record describe' repetível não pode reabrir o que já foi aprovado (achado 2, rodada 2).
+  if (openBatchApproved(events, planId)) {
     fail(`o plano ${planId} já tem uma aprovação em aberto — feche o lote com record push antes de aprovar de novo`);
   }
   const keys = new Set(plan.items.map((i) => i.key));
@@ -236,7 +279,10 @@ export function recordResult(ctx, planId, op, result) {
     return { ok: true, session: frameUntrusted("describe", { user: result.session.user, database: result.session.database, models: result.models ?? null, resolved: result.resolved ?? null }) };
   }
   if (op === "resolve") {
-    if (requireFresh(events, planId, cfg).approved) {
+    requireFresh(events, planId, cfg); // exige 'described' fresco e config batendo
+    // Escaneia o lote aberto cru (achado 2, rodada 2): um 'record describe' repetível
+    // não pode reabrir o invariante "resolve depois do approve" (bypass do PoC D).
+    if (openBatchApproved(events, planId)) {
       fail("resolve depois do approve não é aceito — o destino aprovado não muda; gere um plano novo");
     }
     validateResult("resolve", result);
@@ -268,8 +314,10 @@ export function recordResult(ctx, planId, op, result) {
     // push_pending mais recente do lote — não recalculamos pushRequest aqui, porque a essa
     // altura o adaptador já pode ter escrito no tracker; recusar o registro criaria duplicata
     // na sincronização seguinte (a escrita externa já aconteceu, só o REGISTRO seria perdido).
-    const pushPending = [...events].reverse().find((e) => e.ev === "push_pending" && e.planId === planId);
-    const allowed = new Set(pushPending?.keys ?? []);
+    // Escopado ao lote aberto e ao 'approved' vigente (achado B, rodada 2): um push_pending
+    // de um ciclo já fechado por 'failed' não pode autorizar keys do ciclo seguinte — o
+    // adaptador pode pular o push-request do ciclo novo e reaproveitar um push_pending velho.
+    const allowed = openBatchPushAllowed(events, planId);
     for (const it of result.results) {
       if (!allowed.has(it.key)) {
         fail("results contém uma key que o push-request não liberou (destino divergente, âncora não criada, ou sem push-request para este plano) — rode push-request de novo");
@@ -301,7 +349,7 @@ export function anchorRequest(ctx, planId) {
       .sort((x, y) => snap.at(x) - snap.at(y))[0];
     const info = snap.info.get(first.hash);
     requests.push({
-      branch: b, title: redact(humanTitle(info.subject)), type: deriveType(info.subject, b), size: first.prevc?.scale ?? null,
+      branch: b, title: redact(humanTitle(capForRedact(info.subject))), type: deriveType(info.subject, b), size: first.prevc?.scale ?? null,
       authorEmail: info.email, resolveFirst: events.some((e) => e.ev === "anchor_pending" && e.branch === b),
     });
     appendEvent(ctx.root, { ev: "anchor_pending", planId, branch: b });
@@ -335,7 +383,7 @@ export function pushRequest(ctx, planId) {
     const info = p.kind === "commit" ? snap.info.get(p.hash) : null;
     items.push({
       key: p.key, kind: p.kind, idempotencyKey: idempotencyKey(p), work_item: anchor.work_item,
-      name: redact(info ? info.subject : p.title), body: info ? null : (p.body ? redact(p.body) : null),
+      name: redact(info ? capForRedact(info.subject) : p.title), body: info ? null : (p.body ? redact(p.body) : null),
       hours: p.time?.confirmed_h ?? null, date: String(info ? info.committedAt : p.observedAt ?? "").slice(0, 10),
     });
   }

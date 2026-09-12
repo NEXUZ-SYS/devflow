@@ -29,3 +29,14 @@ test("compostos de 'chave' continuam redigidos nos dois sentidos", () => {
   assert.equal(redact("chave_privada=xyz"), "chave_privada=[REDACTED]");
   assert.equal(redact("chave_de_acesso=xyz"), "chave_de_acesso=[REDACTED]");
 });
+
+// Achado C (rodada 2 de correção): a regex antiga (chave composta com quantificador
+// aninhado) tinha custo ~cúbico — 4000 caracteres chegou a 29s. A reescrita para captura
+// linear + decisão em JS precisa continuar rápida sob texto adversarial.
+test("redação de texto adversarial (4000 '_') não tem custo quadrático/cúbico — achado C (ReDoS)", () => {
+  const s = "_".repeat(4000);
+  const t0 = performance.now();
+  redact(s);
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed < 100, `redact(4000 chars) levou ${elapsed.toFixed(1)}ms, esperava < 100ms`);
+});

@@ -392,6 +392,66 @@ describe("gates do protocolo", () => {
     assert.equal(r.status, 1);
     assert.equal(count(d, "synced") + count(d, "failed"), 0);
   });
+
+  it("achado 2 (rodada 2): describe repetido não reabre uma aprovação em aberto; o approved do primeiro continua valendo", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: a");
+    const plan = described(d);
+    json(run(d, ["approve", `--plan=${plan.planId}`]));
+    const approvedBefore = readEvents(d).filter((e) => e.ev === "approved" && e.planId === plan.planId);
+    assert.equal(approvedBefore.length, 1);
+    // 'describe' é livre e repetível — não pode "zerar" a aprovação em aberto (era o bypass do achado 2).
+    // Nota: um describe extra no meio do lote já invalida (por design pré-existente, não relacionado
+    // a este achado) o passo SEGUINTE do fluxo normal (anchor-request/create_anchor/push-request exigem
+    // 'described' fresco também) — o que importa aqui é que o SEGUNDO APPROVE não pode suceder, e o
+    // approved original não pode ser substituído por um redirecionado.
+    assert.equal(record(d, plan.planId, "describe", DESCRIBE).status, 0);
+    const r = run(d, ["approve", `--plan=${plan.planId}`]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /já tem uma aprovação em aberto/);
+    const approvedAfter = readEvents(d).filter((e) => e.ev === "approved" && e.planId === plan.planId);
+    assert.equal(approvedAfter.length, 1, "nenhum novo 'approved' foi gravado, nem depois do describe extra");
+    assert.deepEqual(approvedAfter[0].targets, approvedBefore[0].targets, "o targets do primeiro approve continua valendo, intocado");
+  });
+
+  it("achado 2 (rodada 2): resolve recusado depois do approve continua recusado mesmo após describe novo", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: a");
+    const plan = described(d);
+    json(run(d, ["approve", `--plan=${plan.planId}`]));
+    assert.equal(record(d, plan.planId, "describe", DESCRIBE).status, 0); // describe extra, livre e repetível
+    const r = record(d, plan.planId, "resolve", { op: "resolve", branch: "fix/desconto", anchor: { work_item: "fake:task:666", path: [], sprint: null } });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /depois do approve/);
+  });
+
+  it("achado B (rodada 2): push_pending de ciclo fechado por 'failed' não autoriza a key no ciclo seguinte (pular o push-request)", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: a");
+    const plan = described(d);
+    const preq1 = toPush(d, plan); // ciclo 1: approve + anchor-request + create_anchor + push-request
+    const k = preq1.items[0].key;
+    assert.equal(record(d, plan.planId, "push", { op: "push", results: [{ key: k, error: "sem permissão" }] }).status, 0); // fecha o lote com 'failed'
+    // ciclo 2: describe + approve de novo (mesmo planId — retry legítimo até aqui)
+    described(d);
+    assert.equal(run(d, ["approve", `--plan=${plan.planId}`]).status, 0);
+    // o adaptador PULA o push-request do ciclo 2 e tenta registrar push direto com a key do ciclo 1
+    const r = record(d, plan.planId, "push", { op: "push", results: [{ key: k, remote_ref: "fake:record:1" }] });
+    assert.equal(r.status, 1);
+    assert.equal(count(d, "synced"), 0);
+  });
+
+  it("achado B (rodada 2): retry legítimo continua funcionando depois de 'failed' (describe → approve → push-request → push)", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: a");
+    const plan = described(d);
+    const preq1 = toPush(d, plan);
+    assert.equal(record(d, plan.planId, "push", { op: "push", results: [{ key: preq1.items[0].key, error: "sem permissão" }] }).status, 0);
+    described(d);
+    const preq2 = toPush(d, plan);
+    assert.equal(record(d, plan.planId, "push", { op: "push", results: [{ key: preq2.items[0].key, remote_ref: "fake:record:9" }] }).status, 0);
+    assert.equal(json(run(d, ["status"])).synced, 1);
+  });
 });
 
 describe("caminho feliz", () => {
