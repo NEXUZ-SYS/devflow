@@ -477,6 +477,28 @@ describe("gates do protocolo", () => {
     assert.equal(r.status, 1);
     assert.match(r.stderr, /anchor-request/);
   });
+
+  it("rodada 4: chaves com hífen e JSON entre aspas não vazam por sync-plan, anchor-request nem push-request", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: header x-api-key: SEGREDO_COMMIT_1 e --api-key=SEGREDO_COMMIT_2");
+    assert.equal(run(d, ["note", "--title=Investigação", '--body=chave-privada=SEGREDO_HIFEN {"senha":"SEGREDO_JSON"}']).status, 0);
+    const SEGREDOS = /SEGREDO_COMMIT_1|SEGREDO_COMMIT_2|SEGREDO_HIFEN|SEGREDO_JSON/;
+    const plan = described(d);
+    assert.equal(plan.items.length, 2);
+    assert.doesNotMatch(JSON.stringify(plan), SEGREDOS);
+    json(run(d, ["approve", `--plan=${plan.planId}`]));
+    const areq = json(run(d, ["anchor-request", `--plan=${plan.planId}`]));
+    assert.doesNotMatch(JSON.stringify(areq), SEGREDOS);
+    for (const r of areq.requests) {
+      assert.equal(record(d, plan.planId, "create_anchor", { op: "create_anchor", branch: r.branch, anchor: { work_item: "fake:task:7", path: [], sprint: null } }).status, 0);
+    }
+    const preq = json(run(d, ["push-request", `--plan=${plan.planId}`]));
+    const payload = JSON.stringify(preq);
+    assert.doesNotMatch(payload, SEGREDOS);
+    const n = preq.items.find((i) => i.kind === "note");
+    assert.equal(n.body, 'chave-privada=[REDACTED] {"senha":"[REDACTED]"}');
+    assert.equal(preq.items.find((i) => i.kind === "commit").name, "fix: header x-api-key=[REDACTED] e --api-key=[REDACTED]");
+  });
 });
 
 describe("caminho feliz", () => {

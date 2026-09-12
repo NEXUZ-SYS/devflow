@@ -121,3 +121,93 @@ test("nomes compostos com hífen não são desfigurados (achado 3)", () => {
   assert.equal(redact("refactor: extrai usuario-service: novo módulo"), "refactor: extrai usuario-service: novo módulo");
   assert.equal(redact("chore: renomeia access-key-rotation: doc"), "chore: renomeia access-key-rotation: doc");
 });
+
+// ── Rodada 4 (redesenho: reconhece a chave, decide em JS, só então consome o valor) ──
+
+test("rodada 4 / achado A: chaves com hífen são redigidas", () => {
+  const cases = [
+    ["x-api-key: SEG_S1", "x-api-key=[REDACTED]"],
+    ["--api-key=SEG_S2", "--api-key=[REDACTED]"],
+    ["api-key=SEG_S3", "api-key=[REDACTED]"],
+    ["access-key: SEG_S4", "access-key=[REDACTED]"],
+    ["aws-access=SEG_S5", "aws-access=[REDACTED]"],
+    ["chave-api=SEG_S6", "chave-api=[REDACTED]"],
+    ["chave-privada=SEG_S7", "chave-privada=[REDACTED]"],
+  ];
+  for (const [input, expected] of cases) {
+    const out = redact(input);
+    assert.doesNotMatch(out, /SEG_S\d/, `vazou: ${input} → ${out}`);
+    assert.equal(out, expected);
+  }
+  // composto com sufixo de identificador continua redigido (não regride o antigo substring)
+  assert.equal(redact("AWS_ACCESS_KEY_ID=ASIAEXEMPLO123"), "AWS_ACCESS_KEY_ID=[REDACTED]");
+});
+
+test("rodada 4 / achado A: nomes com hífen que não terminam no composto ficam intactos", () => {
+  assert.equal(redact("access-key-rotation: doc"), "access-key-rotation: doc");
+  assert.equal(redact("usuario-service: novo módulo"), "usuario-service: novo módulo");
+});
+
+test("rodada 4 / achado B: chave JSON entre aspas é redigida preservando a estrutura", () => {
+  const a = redact('{"senha":"SEG_S8"}');
+  assert.equal(a, '{"senha":"[REDACTED]"}');
+  assert.deepEqual(JSON.parse(a), { senha: "[REDACTED]" });
+  const b = redact('{"api_key": "SEG_S9"}');
+  assert.equal(b, '{"api_key": "[REDACTED]"}');
+  assert.deepEqual(JSON.parse(b), { api_key: "[REDACTED]" });
+  assert.equal(redact("{'token':'SEG_S10'}"), "{'token':'[REDACTED]'}");
+  assert.equal(redact('{"nome":"Walter"}'), '{"nome":"Walter"}');
+  // valor entre aspas com espaço: nenhum pedaço do segredo sobra depois do primeiro espaço
+  assert.equal(redact('senha="duas partes"'), 'senha="[REDACTED]"');
+});
+
+test("rodada 4 / achado C: placeholder forjado não desativa a redação; placeholder inteiro é idempotente", () => {
+  assert.doesNotMatch(redact("senha=[TOKEN]SEG_S11"), /SEG_S11/);
+  assert.doesNotMatch(redact("senha=[REDACTED]SEG_S12"), /SEG_S12/);
+  assert.equal(redact("senha=[REDACTED]"), "senha=[REDACTED]");
+  for (const s of ["fix: senha=abc123", 'x {"senha":"a"} x-api-key: b', "chave_api: xyz"]) {
+    assert.equal(redact(redact(s)), redact(s), `não idempotente: ${s}`);
+  }
+});
+
+test("rodada 4: contraprova de sobre-redação — auth/cred só como segmento inteiro, 'chave' só qualificada", () => {
+  for (const s of ["author: fulano", "credito: 100", "chave: estrangeira", "chave primária: id"]) {
+    assert.equal(redact(s), s);
+  }
+  // segmento inteiro ou composto conhecido continua redigido
+  assert.equal(redact("auth: SEG_A"), "auth=[REDACTED]");
+  assert.equal(redact("x-auth-cred: SEG_B"), "x-auth-cred=[REDACTED]");
+  assert.equal(redact("GOOGLE_APPLICATION_CREDENTIALS=SEG_C"), "GOOGLE_APPLICATION_CREDENTIALS=[REDACTED]");
+});
+
+test("rodada 4: casos das rodadas anteriores continuam valendo", () => {
+  assert.equal(redact("fix: senha=abc123"), "fix: senha=[REDACTED]");
+  assert.equal(redact("fix: token=a e senha=b"), "fix: token=[REDACTED] e senha=[REDACTED]");
+  assert.equal(redact("chave_api=xyz"), "chave_api=[REDACTED]");
+  assert.equal(redact("api_chave: k"), "api_chave=[REDACTED]");
+  const longKey = "senha_" + "x".repeat(94);
+  assert.equal(redact(`${longKey}=segredo123`), `${longKey}=[REDACTED]`);
+});
+
+test("rodada 4 / achado D: o laço é linear — pior caso de chaves não sensíveis em sequência", () => {
+  redact("aquecimento: senha=x"); // tira o custo de compilação da medição
+  for (const [nome, s, teto] of [
+    ['"a:" × 2000', "a:".repeat(2000), 50],
+    ['"_" × 4000', "_".repeat(4000), 50],
+    ['"a:" × 32000 (64 mil chars; 507 ms na versão quadrática)', "a:".repeat(32000), 150],
+  ]) {
+    const t0 = performance.now();
+    redact(s);
+    const ms = performance.now() - t0;
+    assert.ok(ms < teto, `redact(${nome}) levou ${ms.toFixed(1)}ms, esperava < ${teto}ms`);
+  }
+});
+
+test("rodada 4: esquema de Authorization e separador '=>' não deixam a credencial para trás", () => {
+  const basic = redact("Authorization: Basic dXNlcjpTRUdfQkFTSUM=");
+  assert.equal(basic, "Authorization=[REDACTED]");
+  assert.equal(redact("Authorization: Token SEG_DRF abc"), "Authorization=[REDACTED] abc");
+  assert.equal(redact("'password' => 'SEG_RUBY outro'"), "'password' => '[REDACTED]'");
+  // TOKEN_RE continua valendo antes do par (placeholder inteiro não é re-redigido)
+  assert.match(redact("Authorization: Bearer eyJhbGci.eyJzdWIi.SflKxwRJ"), /\[TOKEN\]/);
+});

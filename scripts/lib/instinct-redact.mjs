@@ -1,96 +1,108 @@
 // scripts/lib/instinct-redact.mjs
-// Redação best-effort para observações do instinct store (ADR-005 v1.1.0).
-// Ordem: URL-cred → key=value → tokens → email → IPv4 → sequências longas.
+// Redação best-effort para observações do instinct store (ADR-005 v1.1.0) e para o texto
+// que o Progresso envia ao tracker externo (ADR-015).
+// Ordem: URL-cred → tokens → chave=valor → email → IPv4 → sequências longas.
 // SHAs/paths preservados. NÃO é PCI/PHI-grade (PII com separadores passa).
 // Limite best-effort (ADR-005): um secret de alta entropia 100% alfanumérico SEM
 // contexto de chave (ex.: AWS secret 40c base64 como token nu, sem `key=`/`secret=`)
 // NÃO é redigido — um blanket [A-Za-z0-9/+]{40} mutilaria file paths (conteúdo primário
 // das observações). Vetores ALCANÇÁVEIS pela captura binary-only (env-assignment
-// `ENV=valor`) são cobertos por KV_RE/TOKEN_RE; ambientes regulados usam scrubber externo.
+// `ENV=valor`) são cobertos pelo par chave=valor e por TOKEN_RE; ambientes regulados usam
+// scrubber externo.
 
 // Credencial embutida em URL: scheme://user:senha@host  (reusa heurística do projectId)
 const URLCRED_RE = /:\/\/[^/@\s:]+:[^/@\s]+@/g;
-// Par chave=valor sensível. F1: a chave pode ser um identificador UPPER_SNAKE
-// (CLIENT_SECRET, AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN) — a palavra FORTE pode estar
-// embutida em qualquer lugar do identificador (substring, sem exigir fronteira exata).
-// Over-redação é segura aqui (store de observação); vazar credencial é hard-fail (ADR-005).
-// Lookahead nega placeholders já redigidos ([TOKEN] etc.).
-// F2-residual: `access[-_]?key`/`aws[-_]?access` cobrem nomes de var AWS sem secret/token
-// (ACCESS_KEY=, AWS_ACCESS=) cujo valor (secret 40c) não casa o TOKEN_RE. Específicos
-// o bastante p/ não pegar `monkey`/`keyboard`.
-//
-// Achado C (rodada 2): a versão anterior decidia "é chave secreta?" DENTRO de uma regex
-// com quantificador aninhado — custo ~cúbico em texto adversarial. A captura do token é
-// LINEAR (sem aninhamento); a decisão de sensibilidade é função pura em JS.
-//
-// Achado Critical (rodada 3): a captura incluía '-' na classe do token, o que também
-// engolia palavras vizinhas ligadas por hífen ("usuario-service", "access-key-rotation")
-// como se fossem UM token só, desfigurando o nome da tarefa. '-' saiu da classe do token
-// (volta ao design original: alnum + '_'); um "--password=..." de CLI continua funcionando
-// porque o '-' de decoração simplesmente fica FORA do token capturado (a captura começa
-// depois dele), não porque o token o inclua e seja tolerado depois.
-//
-// F3 (achado 4, rodada 1) + achado 3 (rodada 3): palavras FORTES (password, passwd, pwd,
-// secret, token, api[-_]?key, apikey, access[-_]?key, aws[-_]?access, auth, cred,
-// credential, pgpassword, mysql_pwd, senha, segredo) redigem sozinhas OU embutidas em
-// qualquer parte do identificador — como sempre. Palavras FRACAS (chave, usuario, user)
-// só redigem quando o TOKEN INTEIRO é exatamente a palavra (usuario, user) — "chave" nunca
-// sozinha, mesmo exata (achado 4: "chave: estrangeira" tem de passar intacta) — ou quando
-// "chave" aparece como um SEGMENTO (separado por '_') junto de um qualificador reconhecido
-// (chave_api, chave_secreta, chave_privada, chave_de_acesso, api_chave, …). Isso evita que
-// "usuario-service"/"access-key-rotation" (nomes de módulo, não credencial) sejam
-// desfigurados. Resíduo ACEITO e declarado (rodada 3): "minhachave_api" (palavra colada,
-// sem separador entre "minha" e "chave") passa intacto — não dá para distinguir de
-// "chaveiro" sem dicionário.
-const KV_TOKEN_RE = /([A-Za-z0-9_]{1,120})(\s*[=:]\s*)(?!\[(?:TOKEN|REDACTED|EMAIL|IP|NUM)\])(\S+)/g;
-const STRONG_RE = /password|passwd|pwd|secret|token|api[-_]?key|apikey|access[-_]?key|aws[-_]?access|auth|cred|credential|pgpassword|mysql_pwd|senha|segredo/i;
-const WEAK_EXACT = new Set(['usuario', 'user']); // redigem quando o token INTEIRO é a palavra
-// "chave" só conta quando aparece como SEGMENTO (separado por '_') junto de outro segmento
-// reconhecido como qualificador forte — regra, não lista fechada: cobre os 5 exemplos do
-// achado 3 (chave_api, chave_secreta, chave_privada, chave_de_acesso, api_chave) e qualquer
-// combinação razoável com um segmento a mais (ex.: minha_chave_api), sem precisar prever
-// cada uma. Exige FRONTEIRA de '_' — "minhachave_api" (fundido, sem fronteira) fica de fora
-// (resíduo aceito, achado 3: não dá para separar "chave" de "chaveiro" sem dicionário).
-const QUALIFIER_SEGMENTS = new Set([
-  'api', 'secreta', 'secreto', 'privada', 'privado', 'acesso',
-  'senha', 'password', 'secret', 'segredo', 'token', 'credential', 'auth', 'cred',
-]);
-function isSensitiveKey(token) {
-  if (STRONG_RE.test(token)) return true;
-  const lower = token.toLowerCase();
-  if (WEAK_EXACT.has(lower)) return true;
-  const segs = lower.split('_');
-  if (!segs.includes('chave')) return false;
-  return segs.some((s) => s !== 'chave' && QUALIFIER_SEGMENTS.has(s));
+
+// ── Par chave=valor (redesenho da rodada 4) ─────────────────────────────────────────────
+// Três passos, nesta ordem:
+//   1. KV_KEY_RE reconhece SÓ a chave candidata e o separador — nunca o valor. Aspas de
+//      abertura/fechamento opcionais (JSON), hífens fazem parte da classe (`--api-key`,
+//      `x-api-key`), teto de 120 chars, `=`, `:` ou `=>`.
+//   2. isSensitiveKey decide em JS, sobre a chave normalizada.
+//   3. Só quando a chave é sensível o valor é consumido, com regex sticky a partir do fim
+//      do separador. Chave não sensível: o laço segue do fim do separador sem varrer o
+//      valor — linear, e o par sensível colado logo depois ("fix: senha=x") continua
+//      sendo examinado.
+// Histórico que este desenho fecha: rodada 1 (ReDoS por quantificador aninhado), rodada 2
+// (o valor de um par não sensível engolia o par sensível seguinte), rodada 3 (sem '-' na
+// classe, `api-key=`/`x-api-key:` vazavam; laço quadrático reescaneando o valor).
+const KV_KEY_RE = /(["']?)([A-Za-z0-9_-]{1,120})(["']?)\s*(?:=>|[=:])\s*/g;
+// Valor entre aspas: redige só o conteúdo e preserva as aspas (o JSON continua válido).
+// Para em quebra de linha e tem teto; sem aspa de fechamento, cai no valor sem aspas.
+const QUOTED_VALUE_RE = /"([^"\r\n]{0,4096})"|'([^'\r\n]{0,4096})'/y;
+// Valor sem aspas: \S+. Um esquema de Authorization (`Basic xxx`, `Token xxx`) leva junto
+// a palavra seguinte — senão só o nome do esquema seria redigido e a credencial vazaria.
+const BARE_VALUE_RE = /(?:(?:basic|bearer|digest|token)[ \t]+)?\S+/iy;
+// Já redigido só quando o valor INTEIRO é um placeholder: `senha=[TOKEN]SEGREDO` redige.
+// [TOKEN] entra porque TOKEN_RE roda antes (`Authorization: Bearer eyJ…` → `[TOKEN]`).
+const PLACEHOLDER_RE = /^\[(?:REDACTED|TOKEN|EMAIL|IP|NUM)\]$/;
+
+// FORTES: redigem como segmento ou embutidas em qualquer parte do identificador
+// (CLIENT_SECRET, PGPASSWORD, MYSQL_PWD, GITHUB_TOKEN, apiKey).
+const STRONG_SUBSTRING_RE = /senha|password|passwd|pwd|secret|segredo|token|apikey/;
+// `auth`/`cred`: SÓ como segmento inteiro ou composto conhecido, nunca substring —
+// `author: fulano` e `credito: 100` (pt-BR de projeto financeiro) ficam intactos.
+const WHOLE_SEGMENTS = new Set(['auth', 'cred', 'creds', 'authorization', 'credential', 'credentials']);
+// Compostos ancorados no FIM da chave (segmentos colados): `x-api-key`, `ACCESS_KEY`,
+// `aws-access`, `private_key`, `accessKey`. `access-key-rotation` não termina no composto e
+// passa. Um segmento final `id` é ignorado (`AWS_ACCESS_KEY_ID`, `private_key_id`).
+const END_COMPOUNDS = ['apikey', 'accesskey', 'awsaccess', 'privatekey'];
+// FRACAS: `usuario`/`user` redigem sozinhas; `chave` nunca sozinha (`chave: estrangeira`).
+// Qualquer das três redige com um segmento qualificador (`chave-api`, `chave_de_acesso`).
+const WEAK_ALONE = new Set(['usuario', 'user']);
+const WEAK = new Set(['usuario', 'user', 'chave']);
+const QUALIFIERS = new Set(['api', 'privada', 'privado', 'acesso', 'secreta', 'secreto']);
+
+function isSensitiveKey(rawKey) {
+  const key = rawKey.replace(/^-+/, '').toLowerCase();
+  if (STRONG_SUBSTRING_RE.test(key)) return true;
+  const segs = key.split(/[-_]+/).filter(Boolean);
+  if (segs.some((s) => WHOLE_SEGMENTS.has(s))) return true;
+  const tail = segs.length > 1 && segs.at(-1) === 'id' ? segs.slice(0, -1) : segs;
+  const joined = tail.join('');
+  if (END_COMPOUNDS.some((c) => joined.endsWith(c))) return true;
+  if (segs.length === 1 && WEAK_ALONE.has(segs[0])) return true;
+  return segs.some((s) => WEAK.has(s)) && segs.some((s) => QUALIFIERS.has(s));
 }
 
-// Achado Critical (rodada 3): String.replace com regex global consumia o VALOR (\S+) de um
-// par não-sensível inteiro — inclusive quando esse "valor" continha, colado sem espaço, o
-// PRÓXIMO par (sensível!) de verdade ("fix: senha=abc123": o candidato "fix:" não é
-// sensível, mas o \S+ dele engolia "senha=abc123" inteiro, e o replace nunca reexaminava
-// aquele trecho). A troca por um laço com exec()/lastIndex manual resolve: quando o
-// candidato NÃO é sensível, o próximo exec() recomeça no INÍCIO do valor (não depois dele),
-// então o par de verdade — se houver um colado ali dentro — ainda é examinado.
 function redactKeyValue(text) {
-  KV_TOKEN_RE.lastIndex = 0;
+  KV_KEY_RE.lastIndex = 0;
   let out = '';
-  let committed = 0; // até onde 'out' já reflete o texto original (posição, não índice de match)
+  let committed = 0; // até onde 'out' já reflete o texto original
   let m;
-  while ((m = KV_TOKEN_RE.exec(text))) {
-    const [full, key, sep] = m;
-    if (isSensitiveKey(key)) {
-      out += text.slice(committed, m.index) + `${key}=[REDACTED]`;
-      committed = m.index + full.length;
-      KV_TOKEN_RE.lastIndex = committed;
-    } else {
-      // Não consome o valor como "seguro": recomeça a busca no início dele, sem avançar
-      // 'committed' — o texto entre 'committed' e o início do valor só é gravado no fim
-      // (ou quando um match sensível mais adiante o incluir no próximo `text.slice`).
-      KV_TOKEN_RE.lastIndex = m.index + key.length + sep.length;
+  while ((m = KV_KEY_RE.exec(text))) {
+    const [prefix, openQuote, key, closeQuote] = m;
+    const valueStart = m.index + prefix.length; // == KV_KEY_RE.lastIndex
+    if (!isSensitiveKey(key)) continue; // segue do fim do separador, sem varrer o valor
+
+    QUOTED_VALUE_RE.lastIndex = valueStart;
+    const q = QUOTED_VALUE_RE.exec(text);
+    if (q) {
+      const end = valueStart + q[0].length;
+      if (!PLACEHOLDER_RE.test(q[1] ?? q[2])) {
+        const quote = q[0][0];
+        out += text.slice(committed, valueStart) + `${quote}[REDACTED]${quote}`;
+        committed = end;
+      }
+      KV_KEY_RE.lastIndex = end;
+      continue;
     }
+
+    BARE_VALUE_RE.lastIndex = valueStart;
+    const v = BARE_VALUE_RE.exec(text);
+    if (!v) continue; // separador no fim do texto: nada a redigir
+    const end = valueStart + v[0].length;
+    if (!PLACEHOLDER_RE.test(v[0])) {
+      // Formato histórico `chave=[REDACTED]`; com chave entre aspas, preserva o prefixo cru.
+      const head = openQuote || closeQuote ? prefix : `${key}=`;
+      out += text.slice(committed, m.index) + `${head}[REDACTED]`;
+      committed = end;
+    }
+    KV_KEY_RE.lastIndex = end;
   }
   return out + text.slice(committed);
 }
+
 // Tokens conhecidos (uma alternativa por classe de credencial real).
 const TOKEN_RE = new RegExp([
   'AKIA[0-9A-Z]{16}',                                   // AWS access key id
