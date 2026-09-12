@@ -43,18 +43,26 @@ devflow_payload_cwd() {
 
 # Pré-filtro do gate: "pode haver tracker ligado aqui?". Não decide nada — só evita
 # chamar o node em projeto que certamente não tem tracker. Na dúvida, diz sim.
+# Correção — rodada 2 (achado B): o parser real (frontmatter.mjs, parseBlock) usa `\s` do
+# JS para separar chave — um conjunto BEM mais largo que a classe POSIX [[:space:]] deste
+# grep (inclui NBSP, VT, BOM, U+3000...) — e `indentOf` só conta espaço ASCII, então uma
+# linha que começa com qualquer um desses caracteres fica "indentação 0" e ainda é lida
+# como chave de TOPO. Um grep ANCORADO na coluna 0 desencontra desse parser: um falso
+# negativo aqui é bypass do gate inteiro (o hook nunca chama o node). Por isso o pré-filtro
+# larga a âncora e a classe de espaço: basta a SUBSTRING "tracker" aparecer em QUALQUER
+# posição do arquivo. Falso positivo só custa subir o node à toa — a decisão de verdade
+# é sempre do parser único (scripts/lib/devflow-config.mjs).
 devflow_tracker_maybe_on() {
-  # Tolera `tracker :` e BOM no início do arquivo (o parser aceita; o grep não pode ser mais estrito).
-  local c="$1" out common top r pat=$'^(\xEF\xBB\xBF)?tracker[[:space:]]*:'
+  local c="$1" out common top r
   if [ -d "$c/.git" ]; then top="$c"; r="$c"
   else
     # Fora de repositório git: olha a config do próprio diretório (o gate nega o layout).
     out=$(git -C "$c" rev-parse --path-format=absolute --git-common-dir --show-toplevel 2>/dev/null) \
-      || { grep -Eqs "$pat" "$c/.context/.devflow.yaml"; return; }
+      || { grep -qs "tracker" "$c/.context/.devflow.yaml"; return; }
     common=${out%%$'\n'*}; top=${out##*$'\n'}
     case "$common" in /*/.git|[A-Za-z]:/*/.git) r=${common%/.git} ;; *) return 0 ;; esac
   fi
-  if grep -Eqs "$pat" "$top/.context/.devflow.yaml" "$r/.context/.devflow.yaml"; then return 0; fi
+  if grep -qs "tracker" "$top/.context/.devflow.yaml" "$r/.context/.devflow.yaml"; then return 0; fi
   if [ -e "$r/.context/runtime/progress" ] || [ -h "$r/.context/runtime/progress" ] \
      || [ -h "$r/.context/runtime" ] || [ -h "$r/.context" ]; then return 0; fi
   return 1

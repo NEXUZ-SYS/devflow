@@ -3,11 +3,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, rmSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { appendEvent, readEvents } from "../../scripts/lib/progress-ledger.mjs";
-import { readPermit } from "../../scripts/lib/tracker-gate.mjs";
+import { appendEvent, ledgerPath, readEvents } from "../../scripts/lib/progress-ledger.mjs";
+import { decideGate, readPermit, writePermit } from "../../scripts/lib/tracker-gate.mjs";
 
 const REPO = resolve(import.meta.dirname, "../..");
 const CLI = join(REPO, "scripts/progress-cli.mjs");
@@ -186,21 +186,54 @@ describe("gates do protocolo", () => {
     assert.equal(record(d, plan.planId, "describe", { ...DESCRIBE, missingRequired: ["branch → x_branch"] }).status, 1);
   });
 
-  it("Task 10, correção rodada 1 (achado 4): approve grava a permissão do gate ANTES do evento 'approved' no código, e as duas persistem", () => {
-    const src = readFileSync(join(REPO, "scripts/lib/progress-sync.mjs"), "utf8");
-    const writePermitIdx = src.indexOf("writePermit(root,");
-    const approvedEventIdx = src.indexOf('ev: "approved"');
-    assert.ok(writePermitIdx > 0 && approvedEventIdx > 0, "as duas chamadas devem existir em progress-sync.mjs");
-    assert.ok(writePermitIdx < approvedEventIdx, "writePermit deve vir ANTES do appendEvent 'approved' (uma falha do writePermit não pode deixar um approved sem permissão)");
-
+  it("Task 10, correção rodada 2 (achado E): teste comportamental — se o appendEvent 'approved' falhar DEPOIS da permissão já gravada, a permissão sobrevive, não há approved, o gate nega, e uma aprovação normal continua funcionando", () => {
+    // Substitui o teste da rodada 1 (que só comparava indexOf no texto-fonte — não é teste
+    // real). Aqui exercitamos as MESMAS funções que approvePlan chama nesta ordem
+    // (writePermit, depois appendEvent), e forçamos a segunda a falhar de verdade (ledger
+    // somente-leitura → EACCES no appendLine), sem tocar em progress-sync.mjs.
     const d = repo();
     commit(d, "a.txt", "fix: a");
     const plan = described(d);
-    json(run(d, ["approve", `--plan=${plan.planId}`]));
+    const server = "fake-mcp";
+    const database = "fake-db";
+
+    writePermit(d, { planId: plan.planId, mcpServer: server, database });
+    const ledger = ledgerPath(d);
+    chmodSync(ledger, 0o444); // só leitura: o PRÓXIMO appendEvent (o 'approved') falha
+    let threw = false;
+    try {
+      appendEvent(d, { ev: "approved", planId: plan.planId, mcpServer: server, database, keys: plan.items.map((i) => i.key), targets: {} });
+    } catch {
+      threw = true;
+    } finally {
+      chmodSync(ledger, 0o644); // devolve a escrita antes de qualquer outra checagem
+    }
+    assert.ok(threw, "o appendEvent deveria falhar de verdade com o ledger somente-leitura");
+
+    // A permissão sobrevive: writePermit grava um ARQUIVO DIFERENTE (write-permit.json).
     const permit = readPermit(d);
-    assert.ok(permit, "a permissão deveria existir depois do approve");
+    assert.ok(permit, "a permissão deveria continuar existindo mesmo com o approved falho");
     assert.equal(permit.planId, plan.planId);
-    assert.ok(readEvents(d).some((e) => e.ev === "approved" && e.planId === plan.planId), "o evento approved deveria existir");
+
+    // Não há 'approved' para este plano: o appendEvent falhou antes de gravar qualquer coisa.
+    assert.ok(!readEvents(d).some((e) => e.ev === "approved" && e.planId === plan.planId), "não deveria existir approved");
+
+    // O gate nega: permissão viva, mas o ledger não reconhece nenhum lote aprovado —
+    // decideGate relê o ledger, não confia só no arquivo de permissão.
+    const gateFixture = { allowTools: new Set(), modelArg: null, models: new Set(), modelScopedTools: new Set() };
+    const decision = decideGate({
+      toolName: `mcp__${server}__create_record`, toolInput: {}, gate: gateFixture, permit, events: readEvents(d), now: Date.now(),
+      cfg: { enabled: true, mcpServer: server, expect: { database } },
+    });
+    assert.equal(decision.decision, "deny");
+    assert.match(decision.reason, /não está aprovado/);
+
+    // O approve pode ser refeito normalmente: sem 'approved' no ar, a reaprovação não é
+    // bloqueada — e desta vez, com o ledger de volta gravável, passa pela ordem real
+    // (writePermit → appendEvent 'approved') dentro do approvePlan de verdade.
+    const retry = json(run(d, ["approve", `--plan=${plan.planId}`]));
+    assert.equal(retry.ok, true);
+    assert.ok(readEvents(d).some((e) => e.ev === "approved" && e.planId === plan.planId), "o retry deveria gravar o approved");
   });
 
   it("approve sem described sai 1; plano que mudou sai 1", () => {

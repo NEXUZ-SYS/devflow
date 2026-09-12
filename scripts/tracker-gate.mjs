@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // scripts/tracker-gate.mjs — entrada do hook PreToolUse do gate de escrita (ADR-015, D11).
-// Lê o payload do Claude Code no stdin; imprime o deny no formato do PreToolUse, ou nada.
+// Lê o payload do Claude Code no stdin; imprime SEMPRE uma decisão reconhecível (allow OU
+// deny, no formato do PreToolUse — correção rodada 2, achado A). O hook shell (que já filtrou
+// "pode haver tracker ligado") trata qualquer saída vazia, não reconhecida ou status != 0
+// como falha do gate, e nega fechado.
 // Config inválida → não decide para aquele diretório (o sync já falha fechado; resíduo
 // declarado). Correção — rodada 1 (achado 2): uma exceção INESPERADA (fora desse ramo
 // conhecido) sai com código != 0 — é o hooks/tracker-write-gate que decide, ao ver a
 // falha, negar fechado em vez de deixar passar por incapacidade de decidir.
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { contextPaths } from "./lib/context-paths.mjs";
@@ -48,7 +51,16 @@ function evaluateAt(cwd, payload, now) {
   return d.decision === "deny" ? d.reason : null;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Correção — rodada 2 (achado A): comparar contra `pathToFileURL(process.argv[1])` sem
+// realpath falha quando o caminho até este arquivo passa por symlink (--plugin-dir em
+// symlink, ~/.claude via dotfiles/stow, /home como symlink de /var/home) — o Node resolve
+// `import.meta.url` pelo caminho REAL, mas `process.argv[1]` só passa por resolve(); a
+// guarda dava falso e o script inteiro virava um no-op (status 0, stdout vazio = allow no
+// hook antigo). realpathSync nos dois lados resolve o mesmo arquivo.
+let isMain = false;
+try { isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href; } catch { isMain = false; }
+
+if (isMain) {
   let reason;
   try {
     reason = evaluate(JSON.parse(readFileSync(0, "utf-8")));
@@ -58,9 +70,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.stderr.write("tracker-gate: erro inesperado ao decidir\n");
     process.exit(1);
   }
-  if (reason) {
-    process.stdout.write(`${JSON.stringify({ hookSpecificOutput: {
-      hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `DevFlow (tracker): ${reason}`,
-    } })}\n`);
-  }
+  // Decisão SEMPRE explícita (achado A): allow também imprime, para o hook shell distinguir
+  // "decidiu allow" de "não decidiu nada" (saída vazia — trata como falha, nega fechado).
+  const out = reason
+    ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `DevFlow (tracker): ${reason}` } }
+    : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } };
+  process.stdout.write(`${JSON.stringify(out)}\n`);
 }

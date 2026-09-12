@@ -14,14 +14,22 @@ const ARG_RE = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/;
 // escrita fica de fora de gate.allowTools (alerta de segurança da fase R: o
 // mapa é versionado, e um mapa editado liberava escrita sem passar pela
 // aprovação do gate da Task 10).
-const WRITE_TOOL_RE = /create|update|delete|execute|import|bulk|manage|switch|write|run/;
-// Correção — rodada 1 da revisão da Task 10 (achado 3): gate.modelScopedTools é a lista de
-// ferramentas CRUD que podem usar o ramo "modelo fora do tracker → allow" do gate mecânico
-// (scripts/lib/tracker-gate.mjs). Um executor genérico (chama método arbitrário, ORM cru,
-// import, bulk, SQL) pode escrever em qualquer modelo por dentro, sem que o argumento de
-// modelo reflita o efeito real — por isso nunca pode entrar nessa lista, mesmo que o
-// projeto tente declarar. Mesma classe de guard que WRITE_TOOL_RE já aplica a allowTools.
-const MODEL_SCOPE_EXECUTOR_RE = /execute|method|orm|import|bulk|sql|run|call|action/;
+// Correção — rodada 2 (achado D): sem diferenciar maiúsculas (`i` — o mapa é editado à mão;
+// caixa não é fronteira de segurança nenhuma) e ampliada com os radicais que a re-revisão
+// achou sem cobertura (unlink, copy, action, message_post, call, exec, invoke, rpc, apply,
+// upsert, eval, script, shell), além dos que já existiam. Conferida contra as 11 ferramentas
+// de leitura planejadas para o mapa de outro adaptador (authenticate, complete_authentication,
+// get_session_info, list_companies, list_models, get_model_schema, get_record,
+// search_records, search_count, search_read_group, name_search): zero conflitos.
+const WRITE_TOOL_RE = /create|update|delete|execute|import|bulk|manage|switch|write|run|unlink|copy|action|message_post|call|exec|invoke|rpc|apply|upsert|eval|script|shell/i;
+// Correção — rodada 2 (achado C): gate.modelScopedTools virou ALLOWLIST — a lista de recusa
+// "parece executor" (rodada 1) era incompleta (deixava passar exec, rpc, json_rpc, invoke,
+// query, eval, script, shell, batch, apply, upsert, proxy, post, message_post, e variações
+// de caixa como ExecuteMethod/RunSQL/BulkUpdate) e tinha falso positivo (recusava
+// callback_url, runbook, transaction, create_action_item). Só os verbos CRUD básicos,
+// singular ou plural, sem variação de caixa, entram: create_record(s), update_record(s),
+// delete_record(s), write_record(s), unlink_record(s).
+const MODEL_SCOPED_TOOL_RE = /^(create|update|delete|write|unlink)_records?$/;
 const isObj = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
 function normalizeDeep(v) {
@@ -124,11 +132,8 @@ export function loadMap(text) {
       throw new Error("mapa: gate.modelArg deve ser um nome de argumento");
     }
     if (modelScopedTools !== undefined) {
-      if (!Array.isArray(modelScopedTools) || !modelScopedTools.every((t) => typeof t === "string" && TOOL_RE.test(t))) {
-        throw new Error("mapa: gate.modelScopedTools deve ser lista de nomes de ferramenta");
-      }
-      if (modelScopedTools.some((t) => MODEL_SCOPE_EXECUTOR_RE.test(t))) {
-        throw new Error("mapa: gate.modelScopedTools não aceita ferramenta de execução genérica");
+      if (!Array.isArray(modelScopedTools) || !modelScopedTools.every((t) => typeof t === "string" && MODEL_SCOPED_TOOL_RE.test(t))) {
+        throw new Error("mapa: gate.modelScopedTools só aceita create_record(s)|update_record(s)|delete_record(s)|write_record(s)|unlink_record(s)");
       }
     }
   }

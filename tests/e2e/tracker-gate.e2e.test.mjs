@@ -3,7 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, relative } from "node:path";
 import { contextPaths } from "../../scripts/lib/context-paths.mjs";
@@ -53,10 +53,32 @@ function project({ yaml = ON, map = MAP } = {}) {
   return d;
 }
 // cwd: onde o hook roda ($PWD); payloadCwd: o cwd que o Claude Code informa no payload.
-function gate(cwd, tool, input = { model: "task", values: {} }, payloadCwd = cwd, env = ENV) {
+// gateOut devolve o JSON inteiro (ou null se a saída vier vazia — tracker desligado, node
+// nem chamado); gate() extrai só a decisão, para os testes que não olham a razão.
+function gateOut(cwd, tool, input = { model: "task", values: {} }, payloadCwd = cwd, env = ENV) {
   const r = spawnSync("bash", [HOOK], { cwd, env, encoding: "utf8", input: JSON.stringify({ session_id: "s", cwd: payloadCwd, hook_event_name: "PreToolUse", tool_name: tool, tool_input: input }) });
   assert.equal(r.status, 0, r.stderr);
-  return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecision : "allow";
+  return r.stdout.trim() ? JSON.parse(r.stdout) : null;
+}
+function gate(...args) {
+  const out = gateOut(...args);
+  return out ? out.hookSpecificOutput.permissionDecision : "allow";
+}
+// Correção — rodada 2 (achado A): monta um PATH com symlinks só para as ferramentas de que
+// o hook precisa (bash, para o próprio spawn; git e grep, usados por progress-lib.sh; cat e
+// dirname, usados por tracker-write-gate) — SEM node. Testar com PATH="/usr/bin:/bin" só
+// funciona por acidente NESTE ambiente (o node deste host mora fora dali, via nvm); num host
+// com node instalado em /usr/bin (apt, por exemplo) aquele teste não exercitaria nada.
+let NO_NODE_DIR = null;
+function pathWithoutNode() {
+  if (NO_NODE_DIR) return NO_NODE_DIR;
+  const dir = mkdtempSync(join(tmpdir(), "e2e-tg-nonode-"));
+  for (const bin of ["bash", "git", "grep", "cat", "dirname"]) {
+    const real = execFileSync("bash", ["-c", `command -v ${bin}`], { encoding: "utf8" }).trim();
+    symlinkSync(realpathSync(real), join(dir, bin));
+  }
+  NO_NODE_DIR = dir;
+  return dir;
 }
 const cli = (d, args, input) => spawnSync("node", [CLI, ...args, `--project=${d}`], { env: ENV, encoding: "utf8", input });
 const ok = (r) => { assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout); };
@@ -242,16 +264,20 @@ describe("correção — rodada 1", () => {
     assert.equal(gate(d, "mcp__fake-mcp__create_record", undefined, other), "deny");
   });
 
-  it("achado 2: node ausente do PATH — o gate nega fechado quando o tracker pode estar ligado", () => {
+  it("achado 2: node ausente do PATH — o gate nega fechado quando o tracker pode estar ligado, com a razão fixa (rodada 2: PATH com symlinks, sem depender de onde o node do host mora)", () => {
     const d = project();
-    const semNode = { ...ENV, PATH: "/usr/bin:/bin" };
-    assert.equal(gate(d, "mcp__fake-mcp__create_record", undefined, d, semNode), "deny");
+    const semNode = { ...ENV, PATH: pathWithoutNode() };
+    const out = gateOut(d, "mcp__fake-mcp__create_record", undefined, d, semNode);
+    assert.equal(out?.hookSpecificOutput.permissionDecision, "deny");
+    assert.match(out?.hookSpecificOutput.permissionDecisionReason ?? "", /indisponível/);
   });
 
-  it("achado 2: node falha no boot (NODE_OPTIONS quebrado) — o gate nega fechado", () => {
+  it("achado 2: node falha no boot (NODE_OPTIONS quebrado) — o gate nega fechado, com a razão fixa (rodada 2)", () => {
     const d = project();
     const bootQuebrado = { ...ENV, NODE_OPTIONS: "--require /caminho/inexistente-xyz-123.js" };
-    assert.equal(gate(d, "mcp__fake-mcp__create_record", undefined, d, bootQuebrado), "deny");
+    const out = gateOut(d, "mcp__fake-mcp__create_record", undefined, d, bootQuebrado);
+    assert.equal(out?.hookSpecificOutput.permissionDecision, "deny");
+    assert.match(out?.hookSpecificOutput.permissionDecisionReason ?? "", /indisponível/);
   });
 
   it("achado 2: tracker desligado — o node nem roda, mesmo sem node no PATH", () => {
@@ -260,7 +286,7 @@ describe("correção — rodada 1", () => {
     // CORRETO (acha que pode haver tracker), só não é o que este teste quer exercitar.
     const d = project({ yaml: "git:\n  strategy: branch-flow\n", map: null });
     rmSync(join(d, ".context/runtime"), { recursive: true, force: true });
-    const semNode = { ...ENV, PATH: "/usr/bin:/bin" };
+    const semNode = { ...ENV, PATH: pathWithoutNode() };
     assert.equal(gate(d, "mcp__fake-mcp__create_record", undefined, d, semNode), "allow");
   });
 
@@ -273,5 +299,49 @@ describe("correção — rodada 1", () => {
   it("achado 3: sem gate.modelScopedTools declarado (lista vazia), a mesma chamada de create_record passa a exigir permissão", () => {
     const d = project({ map: "adapter: fake\nmodels:\n  work_item: task\n  timesheet: record\ngate:\n  modelArg: model\n  allowTools:\n    - search_records\nfields:\n  title:\n    field: name\n" });
     assert.equal(gate(d, "mcp__fake-mcp__create_record", { model: "res.partner" }), "deny");
+  });
+});
+
+// --- Correção — rodada 2 (re-revisão de c91883a + 0d7fadc) ---
+
+describe("correção — rodada 2", () => {
+  it("achado A: hook invocado por um caminho de plugin com symlink continua negando (a guarda de main não pode dar 'no-op' silencioso)", () => {
+    const d = project();
+    const symlinkedRepo = join(mkdtempSync(join(tmpdir(), "e2e-tg-pluginlink-")), "plugin");
+    symlinkSync(REPO, symlinkedRepo);
+    const hookViaSymlink = join(symlinkedRepo, "hooks/tracker-write-gate");
+    // Invoca o hook DIRETO pelo caminho symlinkado (não pela constante HOOK, que aponta pro
+    // caminho real) — reproduz exatamente a sonda do re-revisor: PLUGIN_ROOT montado por
+    // dentro do symlink, argv[1] do node também symlinkado, e import.meta.url resolvido por
+    // realpath. Antes da correção: status 0, stdout vazio (a guarda dava falso e não fazia
+    // nada) — o hook shell antigo tratava isso como allow.
+    const r = spawnSync("bash", [hookViaSymlink], {
+      cwd: d, env: ENV, encoding: "utf8",
+      input: JSON.stringify({ session_id: "s", cwd: d, hook_event_name: "PreToolUse", tool_name: "mcp__fake-mcp__create_record", tool_input: { model: "task", values: {} } }),
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.stdout.trim(), "a saída não deveria vir vazia (era exatamente o sintoma do bug)");
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.hookSpecificOutput.permissionDecision, "deny");
+    assert.ok(out.hookSpecificOutput.permissionDecisionReason, "deveria vir com uma razão, fixa ou não");
+  });
+
+  it("achado B: pré-filtro frouxo — 'tracker' em qualquer posição do arquivo (TAB, NBSP, BOM duplo, VT, U+3000, ou depois de outra chave) já sobe o node, sem depender de .context/runtime/progress", () => {
+    const tail = "\n  enabled: true\n  adapter: fake\n  mcpServer: fake-mcp\n  expect:\n    database: fake-db\n";
+    const ON_VARIANTS = {
+      "TAB antes de tracker": `\ttracker:${tail}`,
+      "NBSP antes de tracker": ` tracker:${tail}`,
+      "BOM duplo": `﻿﻿tracker:${tail}`,
+      "VT antes de tracker": `tracker:${tail}`,
+      "U+3000 antes de tracker": `　tracker:${tail}`,
+      "tracker<NBSP>:": `tracker :${tail}`,
+      "\\ttracker: depois de outra chave": `outraChave: 1\n\ttracker:${tail}`,
+    };
+    for (const [nome, yaml] of Object.entries(ON_VARIANTS)) {
+      const d = project({ yaml, map: MAP });
+      // Sem o diretório do Progresso: só a heurística "contém 'tracker'" pode subir o node.
+      rmSync(join(d, ".context/runtime"), { recursive: true, force: true });
+      assert.equal(gate(d, "mcp__fake-mcp__create_record"), "deny", nome);
+    }
   });
 });

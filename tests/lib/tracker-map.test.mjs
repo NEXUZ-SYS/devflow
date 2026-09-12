@@ -51,12 +51,37 @@ test("loadMap valida models e gate", () => {
 });
 
 // --- Task 10, correção rodada 1 (achado 3: ramo de modelo só para CRUD declarado) ---
+// A validação de gate.modelScopedTools virou allowlist na rodada 2 (achado C) — ver abaixo.
 
-test("loadMap recusa executor genérico em gate.modelScopedTools; aceita ferramenta CRUD", () => {
-  assert.throws(() => loadMap("adapter: fake\nfields: {}\ngate:\n  modelScopedTools:\n    - execute_method\n"), /execução genérica/);
-  assert.throws(() => loadMap("adapter: fake\nfields: {}\ngate:\n  modelScopedTools:\n    - orm_search\n"), /execução genérica/);
-  assert.throws(() => loadMap("adapter: fake\nfields: {}\ngate:\n  modelScopedTools:\n    - \"x;y\"\n"), /modelScopedTools/);
-  assert.ok(loadMap("adapter: fake\nfields: {}\ngate:\n  modelScopedTools:\n    - create_record\n"));
+// --- Task 10, correção rodada 2 (achado C: modelScopedTools vira ALLOWLIST) ---
+// A lista de recusa "parece executor" da rodada 1 era incompleta (deixava passar exec, rpc,
+// json_rpc, invoke, query, eval, script, shell, batch, apply, upsert, proxy, post,
+// message_post, e variações de caixa como ExecuteMethod/RunSQL/BulkUpdate) e tinha falso
+// positivo (recusava callback_url, runbook, transaction, create_action_item). Substituída por
+// uma allowlist fechada: só os verbos CRUD básicos, singular ou plural, sem variação de caixa.
+test("achado C: gate.modelScopedTools é allowlist fechada — só create|update|delete|write|unlink_record(s)", () => {
+  for (const nome of ["execute_method", "ExecuteMethod", "rpc", "bulk_update", "import_data", "orm_search", "\"x;y\""]) {
+    assert.throws(() => loadMap(`adapter: fake\nfields: {}\ngate:\n  modelScopedTools:\n    - ${nome}\n`), /modelScopedTools/, nome);
+  }
+  for (const nome of ["create_record", "update_record", "delete_record", "write_record", "unlink_records"]) {
+    assert.ok(loadMap(`adapter: fake\nfields: {}\ngate:\n  modelScopedTools:\n    - ${nome}\n`), nome);
+  }
+});
+
+// --- Task 10, correção rodada 2 (achado D: allowTools sem diferenciar maiúsculas, ampliada) ---
+// A re-revisão achou passagem livre para CreateRecord, Update_Record, DeleteRecord,
+// ExecuteMethod, unlink, copy, action_confirm, message_post, call_kw e exec — que, liberados
+// em allowTools, ficam SEM PERMISSÃO NENHUMA (efeito maior que o achado C). WRITE_TOOL_RE
+// ganhou a flag `i` e os radicais que faltavam. Conferida contra as 11 ferramentas de
+// leitura planejadas para o mapa de outro adaptador: zero conflitos.
+test("achado D: gate.allowTools recusa variação de caixa e os radicais ampliados; aceita as 11 ferramentas de leitura planejadas para a Task 17", () => {
+  for (const nome of ["CreateRecord", "Update_Record", "DeleteRecord", "ExecuteMethod", "unlink", "copy", "action_confirm", "message_post", "call_kw", "exec"]) {
+    assert.throws(() => loadMap(`adapter: fake\nfields: {}\ngate:\n  allowTools:\n    - ${nome}\n`), /leitura/, nome);
+  }
+  const leitura = ["authenticate", "complete_authentication", "get_session_info", "list_companies", "list_models",
+    "get_model_schema", "get_record", "search_records", "search_count", "search_read_group", "name_search"];
+  const m = loadMap(`adapter: fake\nfields: {}\ngate:\n  allowTools:\n${leitura.map((t) => `    - ${t}`).join("\n")}\n`);
+  assert.deepEqual(gateSpec(m).allowTools, new Set(leitura));
 });
 
 test("gateSpec expõe modelScopedTools como Set; ausente vira Set vazio (o mais estrito)", () => {

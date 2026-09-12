@@ -9,6 +9,9 @@
 # != 0 (boot quebrado, crash), NEGA fechado com razão fixa — nunca deixa passar por
 # incapacidade de decidir. Só entra aqui quando o pré-filtro já disse "pode haver
 # tracker ligado"; se ele disser que não há, o node nem é chamado (nada muda).
+# Correção — rodada 2 (achado A): o node agora SEMPRE imprime uma decisão reconhecível
+# (allow ou deny). Saída vazia, status != 0, ou texto que não bate com o formato esperado
+# também são tratados como falha do gate — nunca like "não disse nada, então libera".
 set -u
 INPUT=$(cat)
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -29,11 +32,14 @@ for C in "$PWD" ${P_CWD:+"$P_CWD"} ${CLAUDE_PROJECT_DIR:+"$CLAUDE_PROJECT_DIR"};
     fi
     OUT=$(printf '%s' "$INPUT" | node "${PLUGIN_ROOT}/scripts/tracker-gate.mjs" 2>/dev/null)
     RC=$?
-    if [ "$RC" -ne 0 ]; then
-      printf '%s' "$DENY_INDISPONIVEL"
-      exit 0
+    if [ "$RC" -eq 0 ]; then
+      case "$OUT" in
+        *'"permissionDecision":"deny"'*|*'"permissionDecision":"allow"'*) printf '%s' "$OUT"; exit 0 ;;
+      esac
     fi
-    printf '%s' "$OUT"
+    # RC != 0, OU saída vazia/não reconhecida com RC 0 (achado A: symlink no caminho do
+    # plugin fazia a guarda de main do node dar falso — status 0, stdout vazio).
+    printf '%s' "$DENY_INDISPONIVEL"
     exit 0
   fi
 done
