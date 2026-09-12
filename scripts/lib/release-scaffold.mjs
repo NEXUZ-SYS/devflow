@@ -34,6 +34,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { isWithinDir } from "./path-guard.mjs";
 import { readField } from "./devflow-config.mjs";
+import { readAutonomy } from "./workflow-autonomy.mjs";
 // Só as funções PURAS. `applySync`/`resolveArtifacts` são contidos a `.context/`
 // e recusariam os dests deste scaffold — por isso o applier/sync são próprios.
 import { loadRegistry, decideArtifact, hashFile } from "./provenance-sync.mjs";
@@ -152,37 +153,9 @@ export function checkGate(cwd) {
 
 // ─── Autonomia (D7a) ────────────────────────────────────────────────────────
 
-/**
- * Lê a autonomia da FONTE REAL: `.context/workflow/status.yaml`, a mesma que o
- * `hooks/post-tool-use` consulta. NÃO é o `.devflow.yaml` — lá esse campo não
- * existe, e lê-lo faria o guard falhar ABERTO.
- * Default `supervised` quando o arquivo ou a chave estão ausentes (idem hook).
- */
-export function readAutonomy(cwd) {
-  const p = join(cwd, ".context", "workflow", "status.yaml");
-  if (!existsSync(p)) return "supervised";
-  let text;
-  try {
-    text = readFileSync(p, "utf8");
-  } catch {
-    return "supervised";
-  }
-  // Normalizar CRLF ANTES de escanear. O hook usa `tr -d '[:space:]"'`, que come o
-  // `\r`; a regex JS não: `.` e `$` não cruzam `\r`, então `autonomy: autonomous\r`
-  // não casava e o guard FALHAVA ABERTO num checkout Windows / core.autocrlf.
-  // Mesmo tratamento de devflow-config.mjs:normalizeNewlines.
-  const normalized = String(text).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  for (const line of normalized.split("\n")) {
-    const m = line.match(/^\s*autonomy\s*:\s*(.*)$/);
-    if (!m) continue;
-    const value = m[1]
-      .replace(/\s+#.*$/, "") // comentário inline
-      .trim()
-      .replace(/^["']|["']$/g, "");
-    if (value) return value.toLowerCase();
-  }
-  return "supervised";
-}
+// readAutonomy mudou para ./workflow-autonomy.mjs (compartilhada com o tracker, ADR-015).
+// O reexport mantém a API e os testes do release-scaffold.
+export { readAutonomy };
 
 function protectedBranches(cwd) {
   const p = join(cwd, ".context", ".devflow.yaml");

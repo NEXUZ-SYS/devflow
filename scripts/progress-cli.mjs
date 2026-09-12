@@ -2,13 +2,15 @@
 // scripts/progress-cli.mjs — CLI fina do Progresso (ADR-015). Núcleo vendor-neutral:
 // valida argumentos, monta o contexto e delega às libs. Saída sempre JSON no stdout.
 // Exit: 0 ok · 1 validação ou recusa · 2 comando desconhecido.
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { contextPaths } from "./lib/context-paths.mjs";
-import { readTrackerFromPath } from "./lib/devflow-config.mjs";
+import { readProtectedBranchesFromPath, readTrackerFromPath } from "./lib/devflow-config.mjs";
 import { fold, readEvents, statusOf } from "./lib/progress-ledger.mjs";
 import { progressRoot, setGitTimeout, trackedRuntime, worktreeRoot } from "./lib/progress-git.mjs";
 import { addEntry, enrichCommit, enrichFromWorkflow } from "./lib/progress-local.mjs";
+import { anchorRequest, approvePlan, buildPlan, onFinish, pushRequest, recordResult } from "./lib/progress-sync.mjs";
 
 class CliError extends Error {
   constructor(msg, code = 1) { super(msg); this.code = code; }
@@ -29,16 +31,35 @@ export function parseArgs(argv) {
 // Chamados por hooks: nunca falham e têm limite interno de tempo.
 const FROM_HOOKS = new Set(["enrich-auto", "timing-mark"]);
 // Exigem tracker.enabled: true.
-const WRITES = new Set(["enrich", "enrich-auto", "note", "milestone", "daily"]);
+const WRITES = new Set(["enrich", "enrich-auto", "note", "milestone", "daily", "approve", "record", "anchor-request", "push-request"]);
 // Não tocam o diretório do Progresso: dispensam a checagem de runtime versionado.
 const NO_LEDGER = new Set();
 
+function devflowYaml(worktree) {
+  return join(contextPaths(worktree).root, ".devflow.yaml");
+}
 function configOf(worktree) {
-  return readTrackerFromPath(join(contextPaths(worktree).root, ".devflow.yaml"));
+  return readTrackerFromPath(devflowYaml(worktree));
 }
 function trackerOn(worktree) {
   try { return configOf(worktree).enabled === true; } catch { return false; }
 }
+function syncCtx(ctx) {
+  return { ...ctx, cfg: configOf(ctx.worktree), protectedBranches: readProtectedBranchesFromPath(devflowYaml(ctx.worktree)) };
+}
+function need(a, k) {
+  if (a[k] === undefined || a[k] === true || a[k] === "") fail(`--${k} obrigatório`);
+  return String(a[k]);
+}
+function parseJson(text, name) {
+  try { return JSON.parse(text); } catch { return fail(`--${name}: JSON inválido`); }
+}
+function readResult(a) {
+  const src = need(a, "result");
+  return parseJson(src === "-" ? readFileSync(0, "utf-8") : readFileSync(src, "utf-8"), "result");
+}
+const opt = (v) => (v === undefined || v === true ? undefined : String(v));
+const filters = (a) => ({ branch: opt(a.branch), includeUnreachable: a["include-unreachable"] === true });
 
 export const HANDLERS = {
   enrich: (ctx, a) => ({ ok: true, event: enrichCommit(ctx, { hash: a.hash, workflow: a.workflow, phase: a.phase, contract: a.contract, scale: a.scale }) }),
@@ -47,6 +68,14 @@ export const HANDLERS = {
   milestone: (ctx, a) => ({ ok: true, key: addEntry(ctx, "milestone", a) }),
   daily: (ctx, a) => ({ ok: true, key: addEntry(ctx, "daily", a) }),
   status: (ctx) => statusOf(fold(readEvents(ctx.root))),
+  "sync-plan": (ctx, a) => buildPlan(syncCtx(ctx), filters(a)),
+  approve: (ctx, a) => approvePlan(syncCtx(ctx), need(a, "plan"), {
+    ...filters(a), autonomy: opt(a.autonomy), hours: a.hours === undefined ? {} : parseJson(String(a.hours), "hours"),
+  }),
+  record: (ctx, a) => recordResult(syncCtx(ctx), need(a, "plan"), need(a, "op"), readResult(a)),
+  "anchor-request": (ctx, a) => anchorRequest(syncCtx(ctx), need(a, "plan")),
+  "push-request": (ctx, a) => pushRequest(syncCtx(ctx), need(a, "plan")),
+  "on-finish": (ctx, a) => onFinish(syncCtx(ctx), { autonomy: opt(a.autonomy), branch: opt(a.branch) }),
 };
 
 export async function main(argv) {
