@@ -7,6 +7,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, rm
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { appendEvent, readEvents } from "../../scripts/lib/progress-ledger.mjs";
+import { readPermit } from "../../scripts/lib/tracker-gate.mjs";
 
 const REPO = resolve(import.meta.dirname, "../..");
 const CLI = join(REPO, "scripts/progress-cli.mjs");
@@ -183,6 +184,23 @@ describe("gates do protocolo", () => {
     commit(d, "a.txt", "fix: a");
     const plan = json(run(d, ["sync-plan"]));
     assert.equal(record(d, plan.planId, "describe", { ...DESCRIBE, missingRequired: ["branch → x_branch"] }).status, 1);
+  });
+
+  it("Task 10, correção rodada 1 (achado 4): approve grava a permissão do gate ANTES do evento 'approved' no código, e as duas persistem", () => {
+    const src = readFileSync(join(REPO, "scripts/lib/progress-sync.mjs"), "utf8");
+    const writePermitIdx = src.indexOf("writePermit(root,");
+    const approvedEventIdx = src.indexOf('ev: "approved"');
+    assert.ok(writePermitIdx > 0 && approvedEventIdx > 0, "as duas chamadas devem existir em progress-sync.mjs");
+    assert.ok(writePermitIdx < approvedEventIdx, "writePermit deve vir ANTES do appendEvent 'approved' (uma falha do writePermit não pode deixar um approved sem permissão)");
+
+    const d = repo();
+    commit(d, "a.txt", "fix: a");
+    const plan = described(d);
+    json(run(d, ["approve", `--plan=${plan.planId}`]));
+    const permit = readPermit(d);
+    assert.ok(permit, "a permissão deveria existir depois do approve");
+    assert.equal(permit.planId, plan.planId);
+    assert.ok(readEvents(d).some((e) => e.ev === "approved" && e.planId === plan.planId), "o evento approved deveria existir");
   });
 
   it("approve sem described sai 1; plano que mudou sai 1", () => {

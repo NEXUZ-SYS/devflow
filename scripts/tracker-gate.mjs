@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // scripts/tracker-gate.mjs — entrada do hook PreToolUse do gate de escrita (ADR-015, D11).
 // Lê o payload do Claude Code no stdin; imprime o deny no formato do PreToolUse, ou nada.
-// Nunca lança. Config inválida → não decide (o sync já falha fechado; resíduo declarado).
+// Config inválida → não decide para aquele diretório (o sync já falha fechado; resíduo
+// declarado). Correção — rodada 1 (achado 2): uma exceção INESPERADA (fora desse ramo
+// conhecido) sai com código != 0 — é o hooks/tracker-write-gate que decide, ao ver a
+// falha, negar fechado em vez de deixar passar por incapacidade de decidir.
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,10 +15,13 @@ import { progressRoot, trackedRuntime, worktreeRoot } from "./lib/progress-git.m
 import { gateSpec, loadMap } from "./lib/tracker-map.mjs";
 import { decideGate, readPermit } from "./lib/tracker-gate.mjs";
 
-// Nega se QUALQUER candidato (cwd do payload e CLAUDE_PROJECT_DIR) negar: uma sessão dentro de
-// um repositório aninhado (um addon com git próprio, sem config do tracker) não escapa do gate.
+// Nega se QUALQUER candidato ($PWD do hook, cwd do payload e CLAUDE_PROJECT_DIR) negar: uma
+// sessão dentro de um repositório aninhado (um addon com git próprio, sem config do tracker)
+// não escapa do gate. Correção — rodada 1 (achado 1): $PWD (process.cwd()) é candidato SEMPRE,
+// junto do cwd do payload — antes um "||" descartava process.cwd() sempre que o payload trazia
+// cwd (o caso normal), e um payload apontando outro repositório escapava do diretório real.
 export function evaluate(payload, now = Date.now(), env = process.env) {
-  const dirs = [payload?.cwd || process.cwd(), env.CLAUDE_PROJECT_DIR].filter(Boolean).map((d) => resolve(String(d)));
+  const dirs = [payload?.cwd, process.cwd(), env.CLAUDE_PROJECT_DIR].filter(Boolean).map((d) => resolve(String(d)));
   for (const dir of new Set(dirs)) {
     const reason = evaluateAt(dir, payload, now);
     if (reason) return reason;
@@ -43,8 +49,15 @@ function evaluateAt(cwd, payload, now) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  let reason = null;
-  try { reason = evaluate(JSON.parse(readFileSync(0, "utf-8"))); } catch { reason = null; }
+  let reason;
+  try {
+    reason = evaluate(JSON.parse(readFileSync(0, "utf-8")));
+  } catch {
+    // Exceção inesperada (stdin corrompido, erro de programação não coberto pelos catches
+    // internos) — NUNCA vira allow por engano. Sai != 0: o hook shell vê e nega fechado.
+    process.stderr.write("tracker-gate: erro inesperado ao decidir\n");
+    process.exit(1);
+  }
   if (reason) {
     process.stdout.write(`${JSON.stringify({ hookSpecificOutput: {
       hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `DevFlow (tracker): ${reason}`,

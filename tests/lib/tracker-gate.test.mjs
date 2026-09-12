@@ -12,7 +12,10 @@ const P = "0123456789abcdef";
 const K = `commit:${"a".repeat(40)}`;
 const NOW = 1_800_000_000_000;
 const cfg = { enabled: true, mcpServer: "srv", expect: { database: "db" } };
-const gate = { allowTools: new Set(["search_records"]), modelArg: "model", models: new Set(["project.task", "line"]) };
+const gate = {
+  allowTools: new Set(["search_records"]), modelArg: "model", models: new Set(["project.task", "line"]),
+  modelScopedTools: new Set(["create_record"]), // correção rodada 1 (achado 3)
+};
 const approved = [
   { ev: "described", planId: P, mcpServer: "srv", database: "db", progressHome: "timesheet" },
   { ev: "approved", planId: P, mcpServer: "srv", database: "db", keys: [K] },
@@ -43,6 +46,19 @@ test("variações do nome do modelo não escapam do gate (PoC C da re-revisão)"
     assert.equal(decide({ toolInput: { model } }).decision, "deny", JSON.stringify(model));
   }
   assert.equal(decide({ gate: { ...gate, models: new Set() }, toolInput: { model: "res.partner" } }).decision, "deny", "mapa sem models não libera nada");
+});
+
+// --- Correção — rodada 1 (achado 3 da revisão de ccfae57) ---
+
+test("achado 3: o ramo de modelo só vale para ferramenta CRUD declarada em gate.modelScopedTools", () => {
+  // execute_method não está em modelScopedTools: um executor genérico exige permissão mesmo
+  // com um modelo que não está em `models` — o argumento de modelo não reflete o efeito real.
+  assert.equal(decide({ toolName: "mcp__srv__execute_method", toolInput: { model: "res.partner", method: "write", args: [] } }).decision, "deny");
+  // create_record ESTÁ em modelScopedTools (fixture `gate`): continua liberado por modelo.
+  assert.equal(decide({ toolInput: { model: "res.partner" } }).decision, "allow");
+  // A mesma chamada de create_record, sem modelScopedTools declarado (lista vazia — o padrão
+  // mais estrito), passa a exigir permissão.
+  assert.equal(decide({ gate: { ...gate, modelScopedTools: new Set() }, toolInput: { model: "res.partner" } }).decision, "deny");
 });
 
 test("permissão válida + lote aprovado → allow", () => {

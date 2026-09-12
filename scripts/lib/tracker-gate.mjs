@@ -41,7 +41,11 @@ export function decideGate({ toolName, toolInput, cfg, gate, permit, events, now
   const tool = String(toolName).slice(prefix.length);
   if (gate.allowTools.has(tool)) return allow("ferramenta liberada no mapa");
   const model = gate.modelArg ? toolInput?.[gate.modelArg] : undefined;
-  if (gate.models.size > 0 && typeof model === "string" && MODEL_RE.test(model) && !gate.models.has(model)) {
+  // Correção — rodada 1 (achado 3): o ramo de modelo só existe para ferramentas CRUD
+  // declaradas em gate.modelScopedTools. Um executor genérico (execute_method, ORM,
+  // import, bulk, SQL) pode escrever em QUALQUER modelo por dentro, independente do
+  // que aparece no argumento de modelo — deixá-lo escapar por aqui era a brecha.
+  if (gate.modelScopedTools.has(tool) && gate.models.size > 0 && typeof model === "string" && MODEL_RE.test(model) && !gate.models.has(model)) {
     return allow("modelo fora do tracker");
   }
   if (!permit) return deny("escrita no tracker sem aprovação — rode /devflow:devflow-progress sync e aprove o lote");

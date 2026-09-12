@@ -274,8 +274,12 @@ export function approvePlan(ctx, planId, { hours = {}, branch, includeUnreachabl
   // create_anchor só onde era "VAI CRIAR", push só para o destino aprovado).
   const targets = Object.create(null);
   for (const b of plan.branches) targets[b.branch] = b.anchor ? b.anchor.work_item : null;
-  appendEvent(root, { ev: "approved", planId, mcpServer: cfg.mcpServer, database: cfg.expect.database, keys: [...keys], targets });
+  // Correção — rodada 1 (achado 4, minor promovido): grava a permissão ANTES do evento
+  // 'approved'. Uma falha do writePermit assim nunca deixa um 'approved' sem permissão no
+  // ar (o que travaria o lote: o gate nega e approvePlan recusa reaprovar enquanto o lote
+  // seguir aberto). Uma permissão sem 'approved' é segura — o gate relê o ledger sempre.
   writePermit(root, { planId, mcpServer: cfg.mcpServer, database: cfg.expect.database }); // D11: o hook PreToolUse lê isto
+  appendEvent(root, { ev: "approved", planId, mcpServer: cfg.mcpServer, database: cfg.expect.database, keys: [...keys], targets });
   if (Object.keys(plan.timingFloors).length) { try { pruneStamps(root, plan.timingFloors); } catch { /* poda é best-effort */ } }
   return { ok: true, planId, items: keys.size };
 }

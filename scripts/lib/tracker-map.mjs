@@ -15,6 +15,13 @@ const ARG_RE = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/;
 // mapa é versionado, e um mapa editado liberava escrita sem passar pela
 // aprovação do gate da Task 10).
 const WRITE_TOOL_RE = /create|update|delete|execute|import|bulk|manage|switch|write|run/;
+// Correção — rodada 1 da revisão da Task 10 (achado 3): gate.modelScopedTools é a lista de
+// ferramentas CRUD que podem usar o ramo "modelo fora do tracker → allow" do gate mecânico
+// (scripts/lib/tracker-gate.mjs). Um executor genérico (chama método arbitrário, ORM cru,
+// import, bulk, SQL) pode escrever em qualquer modelo por dentro, sem que o argumento de
+// modelo reflita o efeito real — por isso nunca pode entrar nessa lista, mesmo que o
+// projeto tente declarar. Mesma classe de guard que WRITE_TOOL_RE já aplica a allowTools.
+const MODEL_SCOPE_EXECUTOR_RE = /execute|method|orm|import|bulk|sql|run|call|action/;
 const isObj = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
 function normalizeDeep(v) {
@@ -104,7 +111,7 @@ export function loadMap(text) {
   }
   if (map.gate !== undefined) {
     if (!isObj(map.gate)) throw new Error("mapa: gate deve ser um mapa");
-    const { allowTools, modelArg } = map.gate;
+    const { allowTools, modelArg, modelScopedTools } = map.gate;
     if (allowTools !== undefined) {
       if (!Array.isArray(allowTools) || !allowTools.every((t) => typeof t === "string" && TOOL_RE.test(t))) {
         throw new Error("mapa: gate.allowTools deve ser lista de nomes de ferramenta");
@@ -115,6 +122,14 @@ export function loadMap(text) {
     }
     if (modelArg !== undefined && (typeof modelArg !== "string" || !ARG_RE.test(modelArg))) {
       throw new Error("mapa: gate.modelArg deve ser um nome de argumento");
+    }
+    if (modelScopedTools !== undefined) {
+      if (!Array.isArray(modelScopedTools) || !modelScopedTools.every((t) => typeof t === "string" && TOOL_RE.test(t))) {
+        throw new Error("mapa: gate.modelScopedTools deve ser lista de nomes de ferramenta");
+      }
+      if (modelScopedTools.some((t) => MODEL_SCOPE_EXECUTOR_RE.test(t))) {
+        throw new Error("mapa: gate.modelScopedTools não aceita ferramenta de execução genérica");
+      }
     }
   }
   return map;
@@ -138,5 +153,8 @@ export function gateSpec(map) {
     allowTools: new Set(map.gate?.allowTools ?? []),
     modelArg: map.gate?.modelArg ?? null,
     models: new Set(Object.values(map.models ?? {})),
+    // Padrão sem a lista declarada = lista vazia = o mais estrito (nenhuma ferramenta usa
+    // o ramo de modelo — correção rodada 1, achado 3).
+    modelScopedTools: new Set(map.gate?.modelScopedTools ?? []),
   };
 }

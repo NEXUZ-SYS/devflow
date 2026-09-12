@@ -3,17 +3,37 @@
 # Registrado com matcher mcp__.* no hooks.json. Quem não liga o tracker paga builtins,
 # um `grep` e, fora da raiz da árvore principal, um `git rev-parse`. O node só roda
 # quando o projeto pode ter o tracker ligado; a decisão é do scripts/tracker-gate.mjs.
-# Olha o $PWD do hook, o cwd do payload e o CLAUDE_PROJECT_DIR (repositório aninhado).
+# Olha o $PWD do hook, o cwd do payload e o CLAUDE_PROJECT_DIR (repositório aninhado),
+# sem repetir diretório já visto (dedup — correção rodada 1).
+# Correção — rodada 1 (achado 2): se o node estiver ausente do PATH ou sair com status
+# != 0 (boot quebrado, crash), NEGA fechado com razão fixa — nunca deixa passar por
+# incapacidade de decidir. Só entra aqui quando o pré-filtro já disse "pode haver
+# tracker ligado"; se ele disser que não há, o node nem é chamado (nada muda).
 set -u
 INPUT=$(cat)
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_ROOT="$(cd "${HOOK_DIR}/.." && pwd)"
 . "${HOOK_DIR}/progress-lib.sh"
 
+DENY_INDISPONIVEL='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"DevFlow (tracker): gate do tracker indisponível — node ausente ou falhou; corrija antes de escrever no tracker"}}'
+
 P_CWD=$(devflow_payload_cwd "$INPUT") || P_CWD=""
+SEEN=$'\n'
 for C in "$PWD" ${P_CWD:+"$P_CWD"} ${CLAUDE_PROJECT_DIR:+"$CLAUDE_PROJECT_DIR"}; do
+  case "$SEEN" in *$'\n'"$C"$'\n'*) continue ;; esac
+  SEEN="${SEEN}${C}"$'\n'
   if devflow_tracker_maybe_on "$C"; then
-    printf '%s' "$INPUT" | node "${PLUGIN_ROOT}/scripts/tracker-gate.mjs" 2>/dev/null
+    if ! command -v node >/dev/null 2>&1; then
+      printf '%s' "$DENY_INDISPONIVEL"
+      exit 0
+    fi
+    OUT=$(printf '%s' "$INPUT" | node "${PLUGIN_ROOT}/scripts/tracker-gate.mjs" 2>/dev/null)
+    RC=$?
+    if [ "$RC" -ne 0 ]; then
+      printf '%s' "$DENY_INDISPONIVEL"
+      exit 0
+    fi
+    printf '%s' "$OUT"
     exit 0
   fi
 done

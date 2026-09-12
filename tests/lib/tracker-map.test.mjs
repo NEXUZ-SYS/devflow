@@ -50,6 +50,21 @@ test("loadMap valida models e gate", () => {
   assert.throws(() => loadMap("adapter: fake\nfields: {}\ngate:\n  modelArg: \"a-b c\"\n"), /modelArg/);
 });
 
+// --- Task 10, correção rodada 1 (achado 3: ramo de modelo só para CRUD declarado) ---
+
+test("loadMap recusa executor genérico em gate.modelScopedTools; aceita ferramenta CRUD", () => {
+  assert.throws(() => loadMap("adapter: fake\nfields: {}\ngate:\n  modelScopedTools:\n    - execute_method\n"), /execução genérica/);
+  assert.throws(() => loadMap("adapter: fake\nfields: {}\ngate:\n  modelScopedTools:\n    - orm_search\n"), /execução genérica/);
+  assert.throws(() => loadMap("adapter: fake\nfields: {}\ngate:\n  modelScopedTools:\n    - \"x;y\"\n"), /modelScopedTools/);
+  assert.ok(loadMap("adapter: fake\nfields: {}\ngate:\n  modelScopedTools:\n    - create_record\n"));
+});
+
+test("gateSpec expõe modelScopedTools como Set; ausente vira Set vazio (o mais estrito)", () => {
+  const g = gateSpec(loadMap("adapter: fake\nfields: {}\ngate:\n  modelScopedTools:\n    - create_record\n    - update_record\n"));
+  assert.deepEqual([...g.modelScopedTools].sort(), ["create_record", "update_record"]);
+  assert.deepEqual([...gateSpec(loadMap("adapter: fake\nfields: {}\n")).modelScopedTools], []);
+});
+
 test("gateSpec extrai ferramentas liberadas, argumento do modelo e modelos do tracker", () => {
   const g = gateSpec(loadMap(MAP));
   assert.deepEqual([...g.allowTools], ["search_records", "get_record"]);

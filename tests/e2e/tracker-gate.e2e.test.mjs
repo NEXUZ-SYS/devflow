@@ -20,8 +20,15 @@ const ENV = {
   GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
 };
 delete ENV.CLAUDE_PLUGIN_ROOT;
+// Correção — rodada 1 (achado 5): CLAUDE_PROJECT_DIR também precisa sair do ENV isolado —
+// herdar essa variável de uma sessão do Claude Code rodando a própria suíte quebraria os
+// testes que exigem a AUSÊNCIA dela.
+delete ENV.CLAUDE_PROJECT_DIR;
 const ON = "tracker:\n  enabled: true\n  adapter: fake\n  mcpServer: fake-mcp\n  expect:\n    database: fake-db\n";
-const MAP = "adapter: fake\nmodels:\n  work_item: task\n  timesheet: record\ngate:\n  modelArg: model\n  allowTools:\n    - search_records\nfields:\n  title:\n    field: name\n";
+// gate.modelScopedTools (correção rodada 1, achado 3): create_record é a única ferramenta
+// CRUD liberada a usar o ramo "modelo fora do tracker → allow"; execute_method (executor
+// genérico) fica de fora de propósito, para os testes do achado 3.
+const MAP = "adapter: fake\nmodels:\n  work_item: task\n  timesheet: record\ngate:\n  modelArg: model\n  allowTools:\n    - search_records\n  modelScopedTools:\n    - create_record\nfields:\n  title:\n    field: name\n";
 // NOTA (divergência do brief): a Task 5 tornou validateResult('describe') estrito — exige
 // resolved e models, coerentes com o MAP acima. O fixture original do brief não os tinha.
 const DESCRIBE = {
@@ -219,5 +226,52 @@ describe("progress-lib.sh", () => {
     for (const c of ["git commit -m x", "git add -A && git commit -m x", "cd a; git commit", "git -C /x commit", "git -c user.name=x commit --amend",
       "VAR=1 git commit -m x", "rtk git commit -m x", "cd a\ngit commit -m x"]) assert.ok(m(c), c);
     for (const c of ["echo 'git commit'", "git status", "grep 'git commit' README.md", "git commit-tree abc"]) assert.ok(!m(c), c);
+  });
+});
+
+// --- Correção — rodada 1 (achados da revisão de ccfae57) ---
+
+describe("correção — rodada 1", () => {
+  it("achado 1: $PWD entra como candidato mesmo quando o payload aponta outro repositório", () => {
+    const d = project();
+    const other = mkdtempSync(join(tmpdir(), "e2e-tg-other-"));
+    execFileSync("git", ["init", "-q", other], { env: ENV });
+    // $PWD do hook é `d` (tem tracker ligado, sem aprovação); o payload diz que o cwd é
+    // `other` (sem tracker). Antes da correção, o "||" do evaluate descartava process.cwd()
+    // sempre que o payload trazia cwd — e um payload apontando outro repositório escapava.
+    assert.equal(gate(d, "mcp__fake-mcp__create_record", undefined, other), "deny");
+  });
+
+  it("achado 2: node ausente do PATH — o gate nega fechado quando o tracker pode estar ligado", () => {
+    const d = project();
+    const semNode = { ...ENV, PATH: "/usr/bin:/bin" };
+    assert.equal(gate(d, "mcp__fake-mcp__create_record", undefined, d, semNode), "deny");
+  });
+
+  it("achado 2: node falha no boot (NODE_OPTIONS quebrado) — o gate nega fechado", () => {
+    const d = project();
+    const bootQuebrado = { ...ENV, NODE_OPTIONS: "--require /caminho/inexistente-xyz-123.js" };
+    assert.equal(gate(d, "mcp__fake-mcp__create_record", undefined, d, bootQuebrado), "deny");
+  });
+
+  it("achado 2: tracker desligado — o node nem roda, mesmo sem node no PATH", () => {
+    // project() sempre cria .context/runtime/progress; sem removê-lo o pré-filtro (na
+    // dúvida, diz sim) chamaria o node de qualquer jeito — o que aqui é o comportamento
+    // CORRETO (acha que pode haver tracker), só não é o que este teste quer exercitar.
+    const d = project({ yaml: "git:\n  strategy: branch-flow\n", map: null });
+    rmSync(join(d, ".context/runtime"), { recursive: true, force: true });
+    const semNode = { ...ENV, PATH: "/usr/bin:/bin" };
+    assert.equal(gate(d, "mcp__fake-mcp__create_record", undefined, d, semNode), "allow");
+  });
+
+  it("achado 3: execute_method (executor genérico) exige permissão mesmo com modelo fora do tracker; create_record (CRUD em modelScopedTools) continua liberado por modelo", () => {
+    const d = project();
+    assert.equal(gate(d, "mcp__fake-mcp__execute_method", { model: "res.partner", method: "write", args: [] }), "deny");
+    assert.equal(gate(d, "mcp__fake-mcp__create_record", { model: "res.partner" }), "allow");
+  });
+
+  it("achado 3: sem gate.modelScopedTools declarado (lista vazia), a mesma chamada de create_record passa a exigir permissão", () => {
+    const d = project({ map: "adapter: fake\nmodels:\n  work_item: task\n  timesheet: record\ngate:\n  modelArg: model\n  allowTools:\n    - search_records\nfields:\n  title:\n    field: name\n" });
+    assert.equal(gate(d, "mcp__fake-mcp__create_record", { model: "res.partner" }), "deny");
   });
 });
