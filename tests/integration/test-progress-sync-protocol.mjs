@@ -452,6 +452,31 @@ describe("gates do protocolo", () => {
     assert.equal(record(d, plan.planId, "push", { op: "push", results: [{ key: preq2.items[0].key, remote_ref: "fake:record:9" }] }).status, 0);
     assert.equal(json(run(d, ["status"])).synced, 1);
   });
+
+  it("achado 5 (rodada 3): anchor_pending de ciclo já fechado não autoriza create_anchor no ciclo seguinte sem anchor-request novo", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: a"); // branch fix/desconto — nunca ganha âncora
+    g(d, "checkout", "-q", "-b", "fix/y", "main");
+    commit(d, "b.txt", "fix: b"); // branch fix/y — ganha âncora e fecha o lote
+    const plan = described(d);
+    json(run(d, ["approve", `--plan=${plan.planId}`]));
+    const areq = json(run(d, ["anchor-request", `--plan=${plan.planId}`]));
+    assert.equal(areq.requests.length, 2);
+    assert.equal(record(d, plan.planId, "create_anchor", { op: "create_anchor", branch: "fix/y", anchor: { work_item: "fake:task:9", path: [], sprint: null } }).status, 0);
+    const preq = json(run(d, ["push-request", `--plan=${plan.planId}`]));
+    const yItem = preq.items.find((i) => i.work_item === "fake:task:9");
+    assert.ok(yItem, "fix/y foi âncorada e liberada para push");
+    // fecha o LOTE (por planId, não por item) com 'failed' — fix/desconto continua sem âncora
+    assert.equal(record(d, plan.planId, "push", { op: "push", results: [{ key: yItem.key, error: "sem permissão" }] }).status, 0);
+    // ciclo 2: mesmo planId (os dois itens continuam pendentes)
+    described(d);
+    assert.equal(run(d, ["approve", `--plan=${plan.planId}`]).status, 0);
+    // SEM anchor-request novo neste ciclo: tenta reaproveitar o anchor_pending do ciclo 1
+    // (já fechado) para ancorar fix/desconto com um destino hostil
+    const r = record(d, plan.planId, "create_anchor", { op: "create_anchor", branch: "fix/desconto", anchor: { work_item: "fake:task:666", path: [], sprint: null } });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /anchor-request/);
+  });
 });
 
 describe("caminho feliz", () => {

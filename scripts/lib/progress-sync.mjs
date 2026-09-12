@@ -177,20 +177,29 @@ export function buildPlan(ctx, { branch, includeUnreachable = false, light = fal
 // planState() (usado por requireFresh) reseta 'approved' quando um describe mais novo
 // chega, o que é correto para frescor de CONFIG, mas errado como guarda de segurança:
 // describe é livre e repetível, então um describe extra reabriria uma aprovação que já
-// existe no lote. approvedIdx/pushPendingKeysAfter abaixo escaneiam o array cru, ignoram
-// qualquer describe no meio, e só reconhecem o fechamento por synced/failed de verdade.
+// existe no lote. As funções abaixo escaneiam o array cru, ignoram qualquer describe no
+// meio, e só reconhecem o fechamento por synced/failed de verdade.
 function lastClosedIndex(events, planId) {
   let idx = -1;
   events.forEach((e, i) => { if (e.planId === planId && (e.ev === "synced" || e.ev === "failed")) idx = i; });
   return idx;
 }
 
+// Índice do 'approved' vigente do lote aberto (o mais recente depois do último
+// fechamento), ou -1 se não houver. Base única para todo ponto que precise saber
+// "qual é o approved de AGORA" — achado 5 (rodada 3) usa isto também para o
+// anchor_pending do create_anchor, não só para push_pending e para o guard do approve.
+function openBatchApprovedIndex(events, planId) {
+  const closedIdx = lastClosedIndex(events, planId);
+  let idx = -1;
+  events.forEach((e, i) => { if (i > closedIdx && e.planId === planId && e.ev === "approved") idx = i; });
+  return idx;
+}
+
 // O 'approved' vigente do lote aberto (o mais recente depois do último fechamento), ou null.
 function openBatchApproved(events, planId) {
-  const closedIdx = lastClosedIndex(events, planId);
-  let approved = null;
-  events.forEach((e, i) => { if (i > closedIdx && e.planId === planId && e.ev === "approved") approved = e; });
-  return approved;
+  const idx = openBatchApprovedIndex(events, planId);
+  return idx === -1 ? null : events[idx];
 }
 
 // As keys que o push-request MAIS RECENTE, depois do 'approved' vigente do lote aberto,
@@ -198,12 +207,18 @@ function openBatchApproved(events, planId) {
 // 'failed' não pode autorizar keys no ciclo seguinte — o adaptador pode pular o
 // push-request do ciclo novo e reaproveitar um push_pending velho).
 function openBatchPushAllowed(events, planId) {
-  const closedIdx = lastClosedIndex(events, planId);
-  let approvedIdx = -1;
-  events.forEach((e, i) => { if (i > closedIdx && e.planId === planId && e.ev === "approved") approvedIdx = i; });
+  const approvedIdx = openBatchApprovedIndex(events, planId);
   let keys = null;
   events.forEach((e, i) => { if (i > approvedIdx && e.ev === "push_pending" && e.planId === planId) keys = e.keys; });
   return new Set(keys ?? []);
+}
+
+// Se existe um anchor_pending para esta branch DEPOIS do 'approved' vigente do lote aberto
+// (achado 5, rodada 3): um anchor_pending de um ciclo já fechado (mesmo planId, cycle
+// anterior) não pode autorizar um create_anchor sem um anchor-request novo neste ciclo.
+function anchorPendingInOpenBatch(events, planId, branch) {
+  const approvedIdx = openBatchApprovedIndex(events, planId);
+  return events.some((e, i) => i > approvedIdx && e.ev === "anchor_pending" && e.planId === planId && e.branch === branch);
 }
 
 function requireFresh(events, planId, cfg, { approved = false } = {}) {
@@ -237,7 +252,11 @@ export function approvePlan(ctx, planId, { hours = {}, branch, includeUnreachabl
   // Escaneia o LOTE ABERTO cru (openBatchApproved), não o `approved` de planState: um
   // 'record describe' repetível não pode reabrir o que já foi aprovado (achado 2, rodada 2).
   if (openBatchApproved(events, planId)) {
-    fail(`o plano ${planId} já tem uma aprovação em aberto — feche o lote com record push antes de aprovar de novo`);
+    // Achado 4 (rodada 3): a orientação anterior ("feche com record push") vira um beco
+    // sem saída quando um describe extra também travou anchor-request/create_anchor/push
+    // — a única saída garantida nesse caso é mudar o CONJUNTO de itens (commit ou nota
+    // novo muda o planId). Nenhum dado se perde: o lote em aberto continua no ledger.
+    fail(`o plano ${planId} já tem uma aprovação em aberto — prossiga o lote atual (anchor-request → create_anchor → push-request → record push); se os passos seguintes também estiverem travados, mude o conjunto de itens (um commit ou nota novo abre outro plano)`);
   }
   const keys = new Set(plan.items.map((i) => i.key));
   if (!keys.size) fail("plano vazio — nada a aprovar");
@@ -299,7 +318,9 @@ export function recordResult(ctx, planId, op, result) {
     if (!Object.hasOwn(targets, result.branch) || targets[result.branch] !== null) {
       fail("create_anchor fora do aprovado: a branch já tinha destino, ou não estava no lote");
     }
-    if (!events.some((e) => e.ev === "anchor_pending" && e.planId === planId && e.branch === result.branch)) {
+    // Escopado ao lote aberto (achado 5, rodada 3): um anchor_pending de um ciclo já
+    // fechado do MESMO planId não pode autorizar sem um anchor-request novo neste ciclo.
+    if (!anchorPendingInOpenBatch(events, planId, result.branch)) {
       fail("create_anchor para uma branch que não está no anchor-request deste plano");
     }
     writeAnchor(root, result.branch, { ...result.anchor, firstOrigin: firstOriginOf(ctx, snapshot(ctx, events), result.branch) });
