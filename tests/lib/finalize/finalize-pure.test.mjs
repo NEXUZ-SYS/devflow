@@ -20,7 +20,7 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const TARGETS = [
   { dir: join(root, "scripts/lib/finalize/") },
   { dir: join(root, "scripts/lib/"), only: ["context-hygiene.mjs", "progress-git.mjs", "progress-local.mjs"] },
-  { dir: join(root, "scripts/"), only: ["context-hygiene.mjs", "progress-cli.mjs"] },
+  { dir: join(root, "scripts/"), only: ["context-hygiene.mjs", "progress-cli.mjs", "tracker-fake.mjs", "tracker-gate.mjs"] },
 ];
 
 const FORBIDDEN = [
