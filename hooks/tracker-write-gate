@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# DevFlow PreToolUse — gate mecânico da escrita no tracker (ADR-015, D11).
+# Registrado com matcher mcp__.* no hooks.json. Quem não liga o tracker paga builtins,
+# um `grep` e, fora da raiz da árvore principal, um `git rev-parse`. O node só roda
+# quando o projeto pode ter o tracker ligado; a decisão é do scripts/tracker-gate.mjs.
+# Olha o $PWD do hook, o cwd do payload e o CLAUDE_PROJECT_DIR (repositório aninhado).
+set -u
+INPUT=$(cat)
+HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
+PLUGIN_ROOT="$(cd "${HOOK_DIR}/.." && pwd)"
+. "${HOOK_DIR}/progress-lib.sh"
+
+P_CWD=$(devflow_payload_cwd "$INPUT") || P_CWD=""
+for C in "$PWD" ${P_CWD:+"$P_CWD"} ${CLAUDE_PROJECT_DIR:+"$CLAUDE_PROJECT_DIR"}; do
+  if devflow_tracker_maybe_on "$C"; then
+    printf '%s' "$INPUT" | node "${PLUGIN_ROOT}/scripts/tracker-gate.mjs" 2>/dev/null
+    exit 0
+  fi
+done
+exit 0

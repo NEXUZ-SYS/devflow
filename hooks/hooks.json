@@ -46,6 +46,16 @@
             "async": false
           }
         ]
+      },
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" tracker-write-gate",
+            "async": false
+          }
+        ]
       }
     ],
     "PostToolUse": [

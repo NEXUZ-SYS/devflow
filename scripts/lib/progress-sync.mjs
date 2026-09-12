@@ -14,6 +14,7 @@ import { aggregate, pruneStamps, readStamps } from "./progress-timing.mjs";
 import { frameUntrusted, validateResult } from "./progress-contract.mjs";
 import { effectiveAutonomy, readAutonomy } from "./workflow-autonomy.mjs";
 import { redact } from "./instinct-redact.mjs";
+import { clearPermit, writePermit } from "./tracker-gate.mjs";
 
 export class SyncError extends Error {}
 const fail = (m) => { throw new SyncError(m); };
@@ -274,6 +275,7 @@ export function approvePlan(ctx, planId, { hours = {}, branch, includeUnreachabl
   const targets = Object.create(null);
   for (const b of plan.branches) targets[b.branch] = b.anchor ? b.anchor.work_item : null;
   appendEvent(root, { ev: "approved", planId, mcpServer: cfg.mcpServer, database: cfg.expect.database, keys: [...keys], targets });
+  writePermit(root, { planId, mcpServer: cfg.mcpServer, database: cfg.expect.database }); // D11: o hook PreToolUse lê isto
   if (Object.keys(plan.timingFloors).length) { try { pruneStamps(root, plan.timingFloors); } catch { /* poda é best-effort */ } }
   return { ok: true, planId, items: keys.size };
 }
@@ -350,6 +352,7 @@ export function recordResult(ctx, planId, op, result) {
       if (it.remote_ref !== undefined) { appendEvent(root, { ev: "synced", key: it.key, remote_ref: it.remote_ref, planId }); synced += 1; }
       else { appendEvent(root, { ev: "failed", key: it.key, error: String(it.error).slice(0, 500), planId }); failed += 1; }
     }
+    clearPermit(root); // o lote fechou: a próxima escrita exige describe e approve novos
     return { ok: true, synced, failed };
   }
   return fail("--op deve ser describe|resolve|create_anchor|push");
