@@ -7,21 +7,20 @@ import { normalizeYamlLeaf } from "./devflow-config.mjs";
 import { CANON } from "./progress-contract.mjs";
 
 const FIELD_RE = /^[A-Za-z_][A-Za-z0-9_.]{0,80}$/;
-const TOOL_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const ARG_RE = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/;
-// Mesma regex que o teste da Task 17 usa para dizer "não é ferramenta de
-// leitura" — não inventar outra. Qualquer nome de ferramenta que pareça de
-// escrita fica de fora de gate.allowTools (alerta de segurança da fase R: o
-// mapa é versionado, e um mapa editado liberava escrita sem passar pela
-// aprovação do gate da Task 10).
-// Correção — rodada 2 (achado D): sem diferenciar maiúsculas (`i` — o mapa é editado à mão;
-// caixa não é fronteira de segurança nenhuma) e ampliada com os radicais que a re-revisão
-// achou sem cobertura (unlink, copy, action, message_post, call, exec, invoke, rpc, apply,
-// upsert, eval, script, shell), além dos que já existiam. Conferida contra as 11 ferramentas
-// de leitura planejadas para o mapa de outro adaptador (authenticate, complete_authentication,
-// get_session_info, list_companies, list_models, get_model_schema, get_record,
-// search_records, search_count, search_read_group, name_search): zero conflitos.
-const WRITE_TOOL_RE = /create|update|delete|execute|import|bulk|manage|switch|write|run|unlink|copy|action|message_post|call|exec|invoke|rpc|apply|upsert|eval|script|shell/i;
+// Correção — rodada 3 (achado N2): gate.allowTools virou ALLOWLIST — a lista de recusa
+// "parece escrita" (rodadas 1 e 2) era estruturalmente incompletável: toda vez que a
+// re-revisão testava contra ferramentas de servidores MCP reais, achava nomes de escrita
+// que não casavam nenhum radical (approve_report_template, send_message,
+// asaas_payment_refund, queue_jobs_remove, post_invoice, confirm_order, button_validate,
+// register_payment, reconcile, set_state, mark_done) — 41 de 41 nomes de escrita testados
+// passavam. Substituída por uma allowlist fechada, mesma filosofia do modelScopedTools:
+// só minúsculas que casem get|list|search|read|fetch|count|describe_<algo>, ou um pequeno
+// conjunto explícito (authenticate, complete_authentication, name_search — nomes de sessão
+// que não seguem o padrão verbo_objeto mas são inequivocamente leitura). Efeito aceito: um
+// prefixo de fornecedor (ex.: asaas_invoice_list) passa a ser recusado — falha fechado.
+const ALLOW_TOOL_RE = /^(get|list|search|read|fetch|count|describe)_[a-z0-9_]+$/;
+const ALLOW_TOOL_EXTRA = new Set(["authenticate", "complete_authentication", "name_search"]);
 // Correção — rodada 2 (achado C): gate.modelScopedTools virou ALLOWLIST — a lista de recusa
 // "parece executor" (rodada 1) era incompleta (deixava passar exec, rpc, json_rpc, invoke,
 // query, eval, script, shell, batch, apply, upsert, proxy, post, message_post, e variações
@@ -121,11 +120,8 @@ export function loadMap(text) {
     if (!isObj(map.gate)) throw new Error("mapa: gate deve ser um mapa");
     const { allowTools, modelArg, modelScopedTools } = map.gate;
     if (allowTools !== undefined) {
-      if (!Array.isArray(allowTools) || !allowTools.every((t) => typeof t === "string" && TOOL_RE.test(t))) {
-        throw new Error("mapa: gate.allowTools deve ser lista de nomes de ferramenta");
-      }
-      if (allowTools.some((t) => WRITE_TOOL_RE.test(t))) {
-        throw new Error("mapa: gate.allowTools só aceita ferramentas de leitura");
+      if (!Array.isArray(allowTools) || !allowTools.every((t) => typeof t === "string" && (ALLOW_TOOL_RE.test(t) || ALLOW_TOOL_EXTRA.has(t)))) {
+        throw new Error("mapa: gate.allowTools só aceita ferramentas de leitura (get|list|search|read|fetch|count|describe_<algo>, authenticate, complete_authentication ou name_search)");
       }
     }
     if (modelArg !== undefined && (typeof modelArg !== "string" || !ARG_RE.test(modelArg))) {

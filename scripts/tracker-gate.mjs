@@ -1,9 +1,16 @@
 #!/usr/bin/env node
 // scripts/tracker-gate.mjs — entrada do hook PreToolUse do gate de escrita (ADR-015, D11).
-// Lê o payload do Claude Code no stdin; imprime SEMPRE uma decisão reconhecível (allow OU
-// deny, no formato do PreToolUse — correção rodada 2, achado A). O hook shell (que já filtrou
-// "pode haver tracker ligado") trata qualquer saída vazia, não reconhecida ou status != 0
-// como falha do gate, e nega fechado.
+// Lê o payload do Claude Code no stdin. Correção — rodada 3 (achado N1, Critical): este
+// script NUNCA fala com o Claude Code — só com o hook shell (hooks/tracker-write-gate), por
+// uma linha-token de formato fixo ("DEVFLOW_GATE:allow" ou "DEVFLOW_GATE:deny:<razão>"). A
+// rodada 2 fazia o script imprimir o JSON hookSpecificOutput com permissionDecision:"allow"
+// diretamente — e o Claude Code trata um "allow" de QUALQUER hook casado pelo matcher
+// (mcp__.* — TODO servidor MCP do projeto) como concessão de permissão de verdade para a
+// ferramenta inteira, não como "este hook não tem opinião". Isso abria o prompt de permissão
+// do usuário para Gmail, Drive, Asaas, etc., em qualquer projeto que passasse no pré-filtro
+// frouxo do achado B. Só o shell decide o que (não) devolver ao Claude Code: "allow" vira
+// SEMPRE stdout vazio (abstenção real — nunca uma concessão), e só "deny" vira o JSON
+// hookSpecificOutput, montado pelo PRÓPRIO shell.
 // Config inválida → não decide para aquele diretório (o sync já falha fechado; resíduo
 // declarado). Correção — rodada 1 (achado 2): uma exceção INESPERADA (fora desse ramo
 // conhecido) sai com código != 0 — é o hooks/tracker-write-gate que decide, ao ver a
@@ -70,10 +77,10 @@ if (isMain) {
     process.stderr.write("tracker-gate: erro inesperado ao decidir\n");
     process.exit(1);
   }
-  // Decisão SEMPRE explícita (achado A): allow também imprime, para o hook shell distinguir
-  // "decidiu allow" de "não decidiu nada" (saída vazia — trata como falha, nega fechado).
-  const out = reason
-    ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `DevFlow (tracker): ${reason}` } }
-    : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } };
-  process.stdout.write(`${JSON.stringify(out)}\n`);
+  // Decisão SEMPRE explícita (achado A) e SEMPRE por token privado, nunca por JSON do
+  // PreToolUse (achado N1): allow também imprime, para o hook shell distinguir "decidiu
+  // allow" de "não decidiu nada" (saída vazia por outro motivo — trata como falha, nega
+  // fechado) — mas o hook shell é quem decide se vira um "allow" de verdade pro Claude Code
+  // (nunca) ou nada (sempre, para allow).
+  process.stdout.write(reason ? `DEVFLOW_GATE:deny:${reason}\n` : "DEVFLOW_GATE:allow\n");
 }

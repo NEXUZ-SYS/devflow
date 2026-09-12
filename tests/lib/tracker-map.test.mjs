@@ -68,14 +68,22 @@ test("achado C: gate.modelScopedTools é allowlist fechada — só create|update
   }
 });
 
-// --- Task 10, correção rodada 2 (achado D: allowTools sem diferenciar maiúsculas, ampliada) ---
-// A re-revisão achou passagem livre para CreateRecord, Update_Record, DeleteRecord,
-// ExecuteMethod, unlink, copy, action_confirm, message_post, call_kw e exec — que, liberados
-// em allowTools, ficam SEM PERMISSÃO NENHUMA (efeito maior que o achado C). WRITE_TOOL_RE
-// ganhou a flag `i` e os radicais que faltavam. Conferida contra as 11 ferramentas de
-// leitura planejadas para o mapa de outro adaptador: zero conflitos.
-test("achado D: gate.allowTools recusa variação de caixa e os radicais ampliados; aceita as 11 ferramentas de leitura planejadas para a Task 17", () => {
-  for (const nome of ["CreateRecord", "Update_Record", "DeleteRecord", "ExecuteMethod", "unlink", "copy", "action_confirm", "message_post", "call_kw", "exec"]) {
+// --- Task 10, correção rodada 2 (achado D): WRITE_TOOL_RE ganhou caixa + radicais ---
+// Substituída na rodada 3 (achado N2) por uma allowlist fechada — ver abaixo. A lista de
+// recusa (blacklist), mesmo ampliada e case-insensitive, continuava estruturalmente
+// incompletável: a re-revisão achou 41 de 41 nomes de escrita reais que passavam.
+
+// --- Task 10, correção rodada 3 (achado N2): gate.allowTools vira ALLOWLIST fechada ---
+// A blacklist (WRITE_TOOL_RE, rodadas 1 e 2) nunca fecha: toda ferramenta de escrita real
+// testada contra ela passava (approve_report_template, send_message, asaas_payment_refund,
+// queue_jobs_remove, post_invoice, confirm_order, button_validate, register_payment,
+// reconcile, set_state, mark_done) — e ainda tinha falso positivo em leituras (substring
+// "action" pegava transaction, "script" pegava subscription/description, "eval" pegava
+// evaluation, "exec" pegava execution, "run" pegava runtime). Substituída por allowlist:
+// só minúsculas get|list|search|read|fetch|count|describe_<algo>, ou authenticate,
+// complete_authentication, name_search (nomes de sessão fora do padrão verbo_objeto).
+test("achado N2: gate.allowTools vira allowlist fechada — recusa ferramentas de escrita reais e CreateRecord; aceita as 11 leituras planejadas para a Task 17", () => {
+  for (const nome of ["approve_report_template", "send_message", "button_validate", "reconcile", "mark_done", "CreateRecord"]) {
     assert.throws(() => loadMap(`adapter: fake\nfields: {}\ngate:\n  allowTools:\n    - ${nome}\n`), /leitura/, nome);
   }
   const leitura = ["authenticate", "complete_authentication", "get_session_info", "list_companies", "list_models",

@@ -53,16 +53,25 @@ function project({ yaml = ON, map = MAP } = {}) {
   return d;
 }
 // cwd: onde o hook roda ($PWD); payloadCwd: o cwd que o Claude Code informa no payload.
-// gateOut devolve o JSON inteiro (ou null se a saída vier vazia — tracker desligado, node
-// nem chamado); gate() extrai só a decisão, para os testes que não olham a razão.
+// Correção — rodada 3 (achado N1, Critical): gateOut devolve a string CRUA do stdout — "" é
+// a ÚNICA forma válida de allow (abstenção real: nunca um "allow" explícito no formato
+// hookSpecificOutput, porque o Claude Code trataria isso como concessão de permissão de
+// verdade pra ferramenta INTEIRA, em QUALQUER servidor MCP casado pelo matcher mcp__.*).
+// gate() extrai a decisão E falha alto se aparecer um allow explícito ou lixo não-JSON.
 function gateOut(cwd, tool, input = { model: "task", values: {} }, payloadCwd = cwd, env = ENV) {
   const r = spawnSync("bash", [HOOK], { cwd, env, encoding: "utf8", input: JSON.stringify({ session_id: "s", cwd: payloadCwd, hook_event_name: "PreToolUse", tool_name: tool, tool_input: input }) });
   assert.equal(r.status, 0, r.stderr);
-  return r.stdout.trim() ? JSON.parse(r.stdout) : null;
+  return r.stdout;
 }
 function gate(...args) {
   const out = gateOut(...args);
-  return out ? out.hookSpecificOutput.permissionDecision : "allow";
+  if (out === "") return "allow";
+  let parsed;
+  try { parsed = JSON.parse(out); }
+  catch { assert.fail(`saída não vazia e não é JSON válido (achado N1/N3): ${JSON.stringify(out)}`); }
+  assert.equal(parsed?.hookSpecificOutput?.permissionDecision, "deny",
+    `qualquer saída não vazia TEM que ser um deny — allow nunca pode ser explícito (achado N1): ${JSON.stringify(out)}`);
+  return "deny";
 }
 // Correção — rodada 2 (achado A): monta um PATH com symlinks só para as ferramentas de que
 // o hook precisa (bash, para o próprio spawn; git e grep, usados por progress-lib.sh; cat e
@@ -267,7 +276,7 @@ describe("correção — rodada 1", () => {
   it("achado 2: node ausente do PATH — o gate nega fechado quando o tracker pode estar ligado, com a razão fixa (rodada 2: PATH com symlinks, sem depender de onde o node do host mora)", () => {
     const d = project();
     const semNode = { ...ENV, PATH: pathWithoutNode() };
-    const out = gateOut(d, "mcp__fake-mcp__create_record", undefined, d, semNode);
+    const out = JSON.parse(gateOut(d, "mcp__fake-mcp__create_record", undefined, d, semNode));
     assert.equal(out?.hookSpecificOutput.permissionDecision, "deny");
     assert.match(out?.hookSpecificOutput.permissionDecisionReason ?? "", /indisponível/);
   });
@@ -275,7 +284,7 @@ describe("correção — rodada 1", () => {
   it("achado 2: node falha no boot (NODE_OPTIONS quebrado) — o gate nega fechado, com a razão fixa (rodada 2)", () => {
     const d = project();
     const bootQuebrado = { ...ENV, NODE_OPTIONS: "--require /caminho/inexistente-xyz-123.js" };
-    const out = gateOut(d, "mcp__fake-mcp__create_record", undefined, d, bootQuebrado);
+    const out = JSON.parse(gateOut(d, "mcp__fake-mcp__create_record", undefined, d, bootQuebrado));
     assert.equal(out?.hookSpecificOutput.permissionDecision, "deny");
     assert.match(out?.hookSpecificOutput.permissionDecisionReason ?? "", /indisponível/);
   });
@@ -343,5 +352,53 @@ describe("correção — rodada 2", () => {
       rmSync(join(d, ".context/runtime"), { recursive: true, force: true });
       assert.equal(gate(d, "mcp__fake-mcp__create_record"), "deny", nome);
     }
+  });
+});
+
+// --- Correção — rodada 3 (re-revisão de da606c0) ---
+
+describe("correção — rodada 3", () => {
+  it("achado N1 (Critical): em TODO caminho de allow, o stdout do hook vem LITERALMENTE vazio — nunca um allow explícito", () => {
+    // outro servidor MCP, com o tracker do projeto ligado.
+    assert.equal(gateOut(project(), "mcp__outro-servidor__create_record"), "", "outro servidor MCP com tracker ligado");
+
+    // tracker desligado de verdade.
+    assert.equal(gateOut(project({ yaml: "git:\n  strategy: branch-flow\n", map: null }), "mcp__fake-mcp__create_record"), "", "tracker desligado");
+
+    // 'tracker' só aparece dentro de um comentário — não liga o tracker de verdade, mas o
+    // pré-filtro frouxo (achado B) sobe o node mesmo assim.
+    assert.equal(gateOut(project({ yaml: "# tracker: enabled: true\ngit:\n  strategy: branch-flow\n", map: null }), "mcp__fake-mcp__create_record"), "", "tracker só em comentário");
+
+    // Uma chave sem relação nenhuma (issue_tracker) contém a substring 'tracker'.
+    assert.equal(gateOut(project({ yaml: "issue_tracker: jira\n", map: null }), "mcp__fake-mcp__create_record"), "", "issue_tracker: jira");
+
+    // Tracker desligado no YAML, mas .context/runtime/progress existe (project() sempre cria) —
+    // o OUTRO heurístico do pré-filtro sobe o node; o parser real ainda diz que está desligado.
+    assert.equal(gateOut(project({ yaml: "git:\n  strategy: branch-flow\n", map: null }), "mcp__fake-mcp__create_record"), "", "só com .context/runtime/progress");
+
+    // Ferramenta de leitura declarada em gate.allowTools.
+    assert.equal(gateOut(project(), "mcp__fake-mcp__search_records"), "", "allowTools de leitura");
+
+    // create_record com modelo fora do tracker E modelScopedTools declarado (MAP já declara).
+    assert.equal(gateOut(project(), "mcp__fake-mcp__create_record", { model: "res.partner" }), "", "create_record em modelo fora do tracker com modelScopedTools declarado");
+
+    // Diretório que não é repositório git nenhum, sem nenhum sinal de tracker.
+    const semGit = mkdtempSync(join(tmpdir(), "e2e-tg-semgit-"));
+    assert.equal(gateOut(semGit, "mcp__fake-mcp__create_record"), "", "diretório sem git");
+  });
+
+  it("achado N3: ruído no stdout do node não escapa — a saída final do hook é EXATAMENTE o JSON canônico de deny, numa linha só", () => {
+    const d = project();
+    const noisyDir = mkdtempSync(join(tmpdir(), "e2e-tg-noisy-"));
+    const noisy = join(noisyDir, "noisy-preload.cjs");
+    // --require roda ANTES do nosso script: imprime ruído no MESMO stdout, antes do token.
+    writeFileSync(noisy, "console.log('ruido inesperado, nao deveria vazar pro Claude Code');\n");
+    const ruidoso = { ...ENV, NODE_OPTIONS: `--require ${noisy}` };
+    const out = gateOut(d, "mcp__fake-mcp__create_record", undefined, d, ruidoso);
+    assert.doesNotMatch(out, /ruido inesperado/, "o ruído não pode vazar pro Claude Code");
+    let parsed;
+    try { parsed = JSON.parse(out); } catch { assert.fail(`stdout deveria ser um único JSON: ${JSON.stringify(out)}`); }
+    assert.equal(parsed.hookSpecificOutput.permissionDecision, "deny");
+    assert.equal(out.trim().split("\n").filter(Boolean).length, 1, "stdout deveria ter uma única linha não vazia");
   });
 });

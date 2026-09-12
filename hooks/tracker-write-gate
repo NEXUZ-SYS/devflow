@@ -9,9 +9,19 @@
 # != 0 (boot quebrado, crash), NEGA fechado com razão fixa — nunca deixa passar por
 # incapacidade de decidir. Só entra aqui quando o pré-filtro já disse "pode haver
 # tracker ligado"; se ele disser que não há, o node nem é chamado (nada muda).
-# Correção — rodada 2 (achado A): o node agora SEMPRE imprime uma decisão reconhecível
-# (allow ou deny). Saída vazia, status != 0, ou texto que não bate com o formato esperado
-# também são tratados como falha do gate — nunca like "não disse nada, então libera".
+# Correção — rodada 3 (achado N1 Critical + N3): o node NUNCA fala com o Claude Code — só
+# com este shell, por uma linha-token estrita ("DEVFLOW_GATE:allow" ou
+# "DEVFLOW_GATE:deny:<razão>"). Antes (rodada 2), o node imprimia o JSON hookSpecificOutput
+# diretamente, inclusive para allow — e um "allow" de QUALQUER hook casado pelo matcher
+# mcp__.* concede a permissão de verdade pro Claude Code, pra ferramenta INTEIRA (não só
+# "este hook não opina"). Isso abria o prompt de permissão do usuário pra TODO servidor MCP
+# do projeto (Gmail, Drive, Asaas, ...) sempre que o pré-filtro frouxo (achado B) dissesse
+# "talvez ligado". Agora: só a linha que casa EXATAMENTE o formato do token conta — ruído em
+# qualquer outra linha do stdout do node (um require barulhento, um aviso) é ignorado, nunca
+# repassado ao Claude Code (achado N3). allow vira SEMPRE stdout vazio (abstenção real —
+# devolve ao fluxo normal de permissão do host, nunca uma concessão). deny é composto por
+# este shell, nunca copiado cru do node; a razão só entra se não tiver caractere de
+# controle (linha C0/DEL) — senão cai numa razão fixa genérica.
 set -u
 INPUT=$(cat)
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -19,6 +29,7 @@ PLUGIN_ROOT="$(cd "${HOOK_DIR}/.." && pwd)"
 . "${HOOK_DIR}/progress-lib.sh"
 
 DENY_INDISPONIVEL='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"DevFlow (tracker): gate do tracker indisponível — node ausente ou falhou; corrija antes de escrever no tracker"}}'
+RAZAO_GENERICA='escrita negada (motivo não pôde ser exibido com segurança)'
 
 P_CWD=$(devflow_payload_cwd "$INPUT") || P_CWD=""
 SEEN=$'\n'
@@ -33,12 +44,27 @@ for C in "$PWD" ${P_CWD:+"$P_CWD"} ${CLAUDE_PROJECT_DIR:+"$CLAUDE_PROJECT_DIR"};
     OUT=$(printf '%s' "$INPUT" | node "${PLUGIN_ROOT}/scripts/tracker-gate.mjs" 2>/dev/null)
     RC=$?
     if [ "$RC" -eq 0 ]; then
-      case "$OUT" in
-        *'"permissionDecision":"deny"'*|*'"permissionDecision":"allow"'*) printf '%s' "$OUT"; exit 0 ;;
+      # Só a ÚLTIMA linha que casa EXATAMENTE o token conta — ruído numa linha qualquer
+      # (antes ou depois) nunca vira parte da decisão nem escapa pro Claude Code.
+      TOKEN=$(printf '%s\n' "$OUT" | grep -E '^DEVFLOW_GATE:(allow|deny:.*)$' | tail -n 1)
+      case "$TOKEN" in
+        "DEVFLOW_GATE:allow")
+          exit 0 # abstenção real: stdout vazio — NUNCA um "allow" explícito pro Claude Code
+          ;;
+        DEVFLOW_GATE:deny:*)
+          REASON="${TOKEN#DEVFLOW_GATE:deny:}"
+          case "$REASON" in
+            *[[:cntrl:]]*) REASON="$RAZAO_GENERICA" ;; # fora do charset seguro: razão fixa
+          esac
+          REASON="${REASON//\\/\\\\}"
+          REASON="${REASON//\"/\\\"}"
+          printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"DevFlow (tracker): %s"}}' "$REASON"
+          exit 0
+          ;;
       esac
     fi
-    # RC != 0, OU saída vazia/não reconhecida com RC 0 (achado A: symlink no caminho do
-    # plugin fazia a guarda de main do node dar falso — status 0, stdout vazio).
+    # RC != 0, OU nenhuma linha bateu o formato exato do token (silêncio, ruído sozinho,
+    # symlink quebrando a guarda de main, formato divergente) — falha do gate, nega fechado.
     printf '%s' "$DENY_INDISPONIVEL"
     exit 0
   fi
