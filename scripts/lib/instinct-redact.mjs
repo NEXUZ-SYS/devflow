@@ -19,7 +19,11 @@ const URLCRED_RE = /:\/\/[^/@\s:]+:[^/@\s]+@/g;
 // F2-residual: `access[-_]?key`/`aws[-_]?access` cobrem nomes de var AWS sem secret/token
 // (ACCESS_KEY=, AWS_ACCESS=) cujo valor (secret 40c) não casa o TOKEN_RE. Específicos
 // o bastante p/ não pegar `monkey`/`keyboard`.
-const KV_RE = /(?<![A-Za-z0-9])([A-Za-z0-9_]*(?:password|passwd|pwd|secret|token|api[-_]?key|apikey|access[-_]?key|aws[-_]?access|auth|cred|credential|pgpassword|mysql_pwd|senha|chave|segredo|usuario)[A-Za-z0-9_]*)(\s*[=:]\s*)(?!\[(?:TOKEN|REDACTED|EMAIL|IP|NUM)\])(\S+)/gi;
+// F3 (achado 4, rodada 1 de correção): "chave" só conta como segredo quando COMPOSTA
+// (chave_api, chave_secreta, api_chave, chave_privada, chave_de_acesso, …) — bare "chave"
+// aparece em contexto legítimo (chave estrangeira/primária de banco de dados) e não pode
+// virar ruído no nome da tarefa enviado ao ERP. senha/segredo/usuario continuam bare.
+const KV_RE = /(?<![A-Za-z0-9])([A-Za-z0-9_]*(?:password|passwd|pwd|secret|token|api[-_]?key|apikey|access[-_]?key|aws[-_]?access|auth|cred|credential|pgpassword|mysql_pwd|senha|chave[-_][A-Za-z0-9_]*|[A-Za-z0-9_]*[-_]chave|segredo|usuario)[A-Za-z0-9_]*)(\s*[=:]\s*)(?!\[(?:TOKEN|REDACTED|EMAIL|IP|NUM)\])(\S+)/gi;
 // Tokens conhecidos (uma alternativa por classe de credencial real).
 const TOKEN_RE = new RegExp([
   'AKIA[0-9A-Z]{16}',                                   // AWS access key id

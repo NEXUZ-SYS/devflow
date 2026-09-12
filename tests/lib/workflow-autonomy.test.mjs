@@ -46,5 +46,13 @@ test("effectiveAutonomy: autonomous em qualquer lado vence; senão o argumento",
   assert.equal(effectiveAutonomy("autonomous", "supervised"), "autonomous");
   assert.equal(effectiveAutonomy("supervised", "autonomous"), "autonomous");
   assert.equal(effectiveAutonomy("supervised", undefined), "supervised");
-  assert.equal(effectiveAutonomy("assisted", "supervised"), "supervised");
+});
+
+// Achado 5 (rodada 1 de correção): o argumento só pode RESTRINGIR (mover na direção de
+// autonomous), nunca afrouxar o que o arquivo já disse. supervised < assisted < autonomous.
+test("effectiveAutonomy: o argumento nunca afrouxa o que o arquivo restringiu", () => {
+  assert.equal(effectiveAutonomy("assisted", "supervised"), "assisted", "supervised no argumento não afrouxa 'assisted' do arquivo");
+  assert.equal(effectiveAutonomy("supervised", "autonomous"), "autonomous", "autonomous no argumento ainda restringe");
+  assert.equal(effectiveAutonomy("autonomous", "assisted"), "autonomous", "assisted no argumento não afrouxa 'autonomous' do arquivo");
+  assert.equal(effectiveAutonomy("supervised", "assisted"), "assisted", "assisted no argumento restringe além de supervised");
 });

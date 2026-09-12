@@ -51,6 +51,21 @@ test("validateEvent cobre cada tipo com o schema da escrita", () => {
   assert.equal(validateEvent({ ...ap, targets: { "fix/x": "</x>" } }), false, "destino fora do formato URI");
   assert.equal(validateEvent({ ev: "anchor_created", planId: P, branch: "fix/x", work_item: "fake:task:7" }), true);
   assert.equal(validateEvent({ ev: "anchor_created", planId: P, branch: "fix/x", work_item: "7" }), false);
+  // push_pending (achado 1 da rodada 1): simétrico ao approved.keys — mesmo formato.
+  assert.equal(validateEvent({ ev: "push_pending", planId: P, keys: [`commit:${A}`, `note:${"1".repeat(8)}-${"1".repeat(4)}-${"1".repeat(4)}-${"1".repeat(4)}-${"1".repeat(12)}`] }), true);
+  assert.equal(validateEvent({ ev: "push_pending", planId: P, keys: [] }), true, "lote onde tudo foi pulado");
+  assert.equal(validateEvent({ ev: "push_pending", planId: P, keys: ["nao-e-key"] }), false);
+  assert.equal(validateEvent({ ev: "push_pending", planId: "xyz", keys: [] }), false, "planId fora do formato");
+});
+
+test("push_pending: campo desconhecido é descartado na leitura (projeção), igual approved/anchor_pending", () => {
+  const r = root();
+  appendEvent(r, { ev: "observed", hash: A, branch: "feat/x" });
+  appendFileSync(ledgerPath(r), JSON.stringify({ ev: "push_pending", planId: P, keys: [`commit:${A}`], injected: "x" }) + "\n");
+  const ev = readEvents(r).find((e) => e.ev === "push_pending");
+  assert.ok(ev);
+  assert.equal("injected" in ev, false);
+  assert.deepEqual(ev.keys, [`commit:${A}`]);
 });
 
 test("um commit observado vira um Progresso pendente", () => {

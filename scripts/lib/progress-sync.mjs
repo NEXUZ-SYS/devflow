@@ -189,7 +189,13 @@ export function approvePlan(ctx, planId, { hours = {}, branch, includeUnreachabl
   }
   const plan = buildPlan(ctx, { branch, includeUnreachable, light: true });
   if (plan.planId !== planId) fail(`o plano mudou (atual ${plan.planId}) — gere o sync-plan de novo`);
-  requireFresh(readEvents(root), planId, cfg);
+  const prior = requireFresh(readEvents(root), planId, cfg);
+  // Uma aprovação em aberto (ainda não fechada por synced/failed) não pode ser substituída
+  // por outra: o destino amarrado (targets) do primeiro approve tem de continuar valendo até
+  // o lote fechar — reaprovar no meio do caminho é a mesma classe de achado do PoC D (achado 2).
+  if (prior.approved) {
+    fail(`o plano ${planId} já tem uma aprovação em aberto — feche o lote com record push antes de aprovar de novo`);
+  }
   const keys = new Set(plan.items.map((i) => i.key));
   if (!keys.size) fail("plano vazio — nada a aprovar");
   if (!hours || typeof hours !== "object" || Array.isArray(hours)) fail("--hours deve ser um objeto JSON");
@@ -257,6 +263,18 @@ export function recordResult(ctx, planId, op, result) {
   }
   if (op === "push") {
     validateResult("push", result, { planKeys: new Set(st.approved.keys) }); // valida TUDO antes de gravar
+    // A amarração de destino não é só consultiva (achado 1): só uma key que o push-request
+    // efetivamente liberou (não pulou) pode ser registrada aqui. A decisão fica CONGELADA no
+    // push_pending mais recente do lote — não recalculamos pushRequest aqui, porque a essa
+    // altura o adaptador já pode ter escrito no tracker; recusar o registro criaria duplicata
+    // na sincronização seguinte (a escrita externa já aconteceu, só o REGISTRO seria perdido).
+    const pushPending = [...events].reverse().find((e) => e.ev === "push_pending" && e.planId === planId);
+    const allowed = new Set(pushPending?.keys ?? []);
+    for (const it of result.results) {
+      if (!allowed.has(it.key)) {
+        fail("results contém uma key que o push-request não liberou (destino divergente, âncora não criada, ou sem push-request para este plano) — rode push-request de novo");
+      }
+    }
     let synced = 0;
     let failed = 0;
     for (const it of result.results) {
@@ -321,6 +339,9 @@ export function pushRequest(ctx, planId) {
       hours: p.time?.confirmed_h ?? null, date: String(info ? info.committedAt : p.observedAt ?? "").slice(0, 10),
     });
   }
+  // Congela AQUI (achado 1) exatamente as keys liberadas — a fronteira de gravação em
+  // 'record push' consulta este snapshot, nunca recalcula 'skipped' outra vez.
+  appendEvent(ctx.root, { ev: "push_pending", planId, keys: items.map((i) => i.key) });
   return { op: "push", progressHome: st.described.progressHome, items, skipped };
 }
 

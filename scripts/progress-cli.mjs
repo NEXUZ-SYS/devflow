@@ -59,7 +59,10 @@ function readResult(a) {
   return parseJson(src === "-" ? readFileSync(0, "utf-8") : readFileSync(src, "utf-8"), "result");
 }
 const opt = (v) => (v === undefined || v === true ? undefined : String(v));
-const filters = (a) => ({ branch: opt(a.branch), includeUnreachable: a["include-unreachable"] === true });
+// Nua (--include-unreachable) ou com valor verdadeiro (=1, =true) liga; ausente ou valor
+// falso (=0, =false) não liga (achado 6 — antes só a forma nua funcionava).
+const flagOn = (v) => v === true || v === "1" || v === "true";
+const filters = (a) => ({ branch: opt(a.branch), includeUnreachable: flagOn(a["include-unreachable"]) });
 
 export const HANDLERS = {
   enrich: (ctx, a) => ({ ok: true, event: enrichCommit(ctx, { hash: a.hash, workflow: a.workflow, phase: a.phase, contract: a.contract, scale: a.scale }) }),

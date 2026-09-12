@@ -71,6 +71,9 @@ const SCHEMA = {
     && Array.isArray(e.keys) && e.keys.length <= 500 && e.keys.every(str(KEY_RE)) && targetsOk(e.targets),
   anchor_pending: (e) => str(PLAN_RE)(e.planId) && str(BRANCH_RE)(e.branch),
   anchor_created: (e) => str(PLAN_RE)(e.planId) && str(BRANCH_RE)(e.branch) && str(URI_RE)(e.work_item),
+  // Simétrico ao 'approved': congela, no momento do push-request, exatamente as keys que
+  // NÃO foram puladas — a amarração de destino deixa de ser só consultiva (achado 1, rodada 1).
+  push_pending: (e) => str(PLAN_RE)(e.planId) && Array.isArray(e.keys) && e.keys.length <= 500 && e.keys.every(str(KEY_RE)),
   synced: (e) => str(KEY_RE)(e.key) && str(URI_RE)(e.remote_ref) && str(PLAN_RE)(e.planId),
   failed: (e) => str(KEY_RE)(e.key) && text(e.error, 500) && str(PLAN_RE)(e.planId),
   orphaned: (e) => str(KEY_RE)(e.key),
@@ -91,6 +94,7 @@ const FIELDS = {
   approved: ["planId", "mcpServer", "database", "keys", "targets"],
   anchor_pending: ["planId", "branch"],
   anchor_created: ["planId", "branch", "work_item"],
+  push_pending: ["planId", "keys"],
   synced: ["key", "remote_ref", "planId"],
   failed: ["key", "error", "planId"],
   orphaned: ["key"],
@@ -200,7 +204,7 @@ export function fold(events) {
         if (p && p.sync.state !== "synced") p.sync = { ...p.sync, state: "orphaned" };
         break;
       }
-      default: break; // rewritten, described, approved e anchor_pending são lidos pelo protocolo
+      default: break; // rewritten, described, approved, anchor_pending/created e push_pending são lidos pelo protocolo
     }
   }
   for (const p of by.values()) if (p.kind === "commit") p.hash = tip(p.origin);

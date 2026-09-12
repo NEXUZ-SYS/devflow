@@ -116,6 +116,17 @@ describe("sync-plan", () => {
     assert.equal(all.items.find((i) => i.hash === b).reachable, false);
   });
 
+  it("--include-unreachable aceita nua e com valor verdadeiro; valor falso não liga (achado 6)", () => {
+    const d = repo();
+    commit(d, "a.txt", "feat: a");
+    commit(d, "b.txt", "feat: b");
+    g(d, "reset", "-q", "--hard", "HEAD~1");
+    assert.equal(json(run(d, ["sync-plan", "--include-unreachable=1"])).items.length, 2, "=1 liga");
+    assert.equal(json(run(d, ["sync-plan", "--include-unreachable=true"])).items.length, 2, "=true liga");
+    assert.equal(json(run(d, ["sync-plan", "--include-unreachable=0"])).items.length, 1, "=0 não liga");
+    assert.equal(json(run(d, ["sync-plan", "--include-unreachable=false"])).items.length, 1, "=false não liga");
+  });
+
   it("branch protegida não recebe âncora nova", () => {
     const d = repo();
     g(d, "checkout", "-q", "main");
@@ -340,6 +351,46 @@ describe("gates do protocolo", () => {
     assert.equal(record(d, plan.planId, "resolve", { op: "resolve", branch: "outra", anchor: null }).status, 1);
     json(run(d, ["approve", `--plan=${plan.planId}`]));
     assert.equal(record(d, plan.planId, "create_anchor", { op: "create_anchor", branch: "fix/desconto", anchor: { work_item: "fake:task:1", path: [], sprint: null } }).status, 1, "sem anchor-request");
+  });
+
+  it("approve com plano vazio sai 1 (achado da rodada 1)", () => {
+    const d = repo();
+    const plan = described(d); // repo() só tem o commit-base, sem 'observed': plano vazio
+    assert.equal(plan.items.length, 0);
+    const r = run(d, ["approve", `--plan=${plan.planId}`]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /plano vazio/);
+  });
+
+  it("segundo approve do mesmo plano ainda aberto sai 1; o approved do primeiro continua valendo (achado 2)", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: a");
+    const plan = described(d);
+    json(run(d, ["approve", `--plan=${plan.planId}`]));
+    assert.equal(count(d, "approved"), 1);
+    const r = run(d, ["approve", `--plan=${plan.planId}`]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /já tem uma aprovação em aberto/);
+    assert.equal(count(d, "approved"), 1, "nenhum novo 'approved' foi gravado");
+    // o lote segue funcional com o approved original (targets preservados)
+    for (const req of json(run(d, ["anchor-request", `--plan=${plan.planId}`])).requests) {
+      assert.equal(record(d, plan.planId, "create_anchor", { op: "create_anchor", branch: req.branch, anchor: { work_item: "fake:task:7", path: [], sprint: null } }).status, 0);
+    }
+    const preq = json(run(d, ["push-request", `--plan=${plan.planId}`]));
+    assert.equal(preq.items.length, 1);
+  });
+
+  it("record push com key que o push-request pulou sai 1 e não grava nada — destino não é só consultivo (achado 1)", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: a");
+    const plan = described(d);
+    json(run(d, ["approve", `--plan=${plan.planId}`]));
+    const preq = json(run(d, ["push-request", `--plan=${plan.planId}`]));
+    assert.deepEqual(preq.items, [], "sem âncora: item pulado");
+    assert.equal(preq.skipped[0].reason, "sem âncora");
+    const r = record(d, plan.planId, "push", { op: "push", results: [{ key: plan.items[0].key, remote_ref: "fake:record:1" }] });
+    assert.equal(r.status, 1);
+    assert.equal(count(d, "synced") + count(d, "failed"), 0);
   });
 });
 

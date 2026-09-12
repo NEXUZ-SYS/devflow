@@ -187,6 +187,26 @@ test("C.9b assisted → refused; supervised → permitido; status.yaml ausente �
   assert.equal(ok(absent).refused.length, 0, "status.yaml ausente deve valer supervised (default do hook)");
 });
 
+// Achado 3 (rodada 1 de correção): a extração de readAutonomy para
+// workflow-autonomy.mjs NÃO pode ampliar as fontes do D7a. O guard do
+// release-scaffold é só sobre status.yaml (fonte histórica do hook) — prevc.json
+// e stories.yaml são fontes do PROTOCOLO DE SYNC (progress-sync.mjs), não deste
+// guard. Um projeto em modo Full/Lite do PREVC (com prevc.json settings.autonomous_mode
+// true) não pode ficar bloqueado de rodar o scaffold só por isso.
+test("C.9b-d7a-scope [achado 3] prevc.json autonomous_mode:true não bloqueia o D7a quando status.yaml está ausente ou supervised", () => {
+  const semStatus = newRepo({ remotes: [["origin", "https://github.com/x/y.git"]] });
+  mkdirSync(join(semStatus, ".context", "runtime", "workflows"), { recursive: true });
+  writeFileSync(join(semStatus, ".context", "runtime", "workflows", "prevc.json"),
+    JSON.stringify({ status: { project: { name: "wf", scale: "LARGE", current_phase: "E", settings: { autonomous_mode: true } }, phases: {} } }));
+  assert.equal(ok(semStatus).refused.length, 0, "prevc.json não é fonte do D7a; status.yaml ausente vale supervised");
+
+  const supervisedExplicito = newRepo({ remotes: [["origin", "https://github.com/x/y.git"]], autonomy: "supervised" });
+  mkdirSync(join(supervisedExplicito, ".context", "runtime", "workflows"), { recursive: true });
+  writeFileSync(join(supervisedExplicito, ".context", "runtime", "workflows", "prevc.json"),
+    JSON.stringify({ status: { project: { name: "wf", scale: "LARGE", current_phase: "E", settings: { autonomous_mode: true } }, phases: {} } }));
+  assert.equal(ok(supervisedExplicito).refused.length, 0, "status.yaml supervised vale, mesmo com prevc.json autonomous_mode:true");
+});
+
 // Achado do security review: `readAutonomy` afirma espelhar o hooks/post-tool-use,
 // que faz `tr -d '[:space:]"'` e portanto é CRLF-safe. A regex JS não era: `.` e `$`
 // não cruzam `\r`, então `autonomy: autonomous\r` não casava e o guard FALHAVA ABERTO.

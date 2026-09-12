@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { isWithinDir } from "./path-guard.mjs";
 import { readField } from "./devflow-config.mjs";
-import { readAutonomy } from "./workflow-autonomy.mjs";
+import { readAutonomyFromStatusYaml } from "./workflow-autonomy.mjs";
 // Só as funções PURAS. `applySync`/`resolveArtifacts` são contidos a `.context/`
 // e recusariam os dests deste scaffold — por isso o applier/sync são próprios.
 import { loadRegistry, decideArtifact, hashFile } from "./provenance-sync.mjs";
@@ -153,9 +153,11 @@ export function checkGate(cwd) {
 
 // ─── Autonomia (D7a) ────────────────────────────────────────────────────────
 
-// readAutonomy mudou para ./workflow-autonomy.mjs (compartilhada com o tracker, ADR-015).
-// O reexport mantém a API e os testes do release-scaffold.
-export { readAutonomy };
+// readAutonomy mudou para ./workflow-autonomy.mjs (compartilhada com o tracker, ADR-015),
+// mas o D7a preserva a fonte histórica: só status.yaml (achado 3, rodada 1 de correção —
+// a extração inicial ampliou para prevc.json/stories.yaml, que são fontes do protocolo de
+// sync, não deste guard). O reexport mantém a API e os testes do release-scaffold.
+export const readAutonomy = readAutonomyFromStatusYaml;
 
 function protectedBranches(cwd) {
   const p = join(cwd, ".context", ".devflow.yaml");
