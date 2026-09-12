@@ -169,3 +169,23 @@ test("achado 2 rodada 3: mapa salvo com BOM continua carregando", () => {
   assert.equal(m.adapter, "fake");
   assert.equal(m.fields.branch.required, true);
 });
+
+// --- Task 10, correção rodada 4 (achado 2): segunda camada na allowlist de leitura ---
+// O prefixo de leitura sozinho aceitava compostos (get_or_create_task, search_and_replace), que o
+// gate liberava sem permissão. O nome agora é quebrado em segmentos por "_", e um segmento que
+// seja verbo de escrita ou conectivo recusa o mapa. Vale o segmento inteiro, não a substring.
+test("achado 2 (rodada 4): gate.allowTools recusa compostos de leitura (verbo de escrita ou conectivo em qualquer segmento); as 11 leituras continuam aceitas", () => {
+  const um = (t) => `adapter: fake\nfields: {}\ngate:\n  allowTools:\n    - ${t}\n`;
+  const compostos = ["get_or_create_task", "read_and_mark_done", "list_and_delete", "search_and_replace",
+    "fetch_and_apply", "count_and_reset", "describe_and_update", "get_and_set_state"];
+  for (const nome of [...compostos, "get_create_task", "search_then_archive", "list_revoke_tokens"]) {
+    assert.throws(() => loadMap(um(nome)), /mapa: gate\.allowTools só aceita ferramentas de leitura/, nome);
+  }
+  const leitura = ["search_records", "search_count", "search_read_group", "get_record", "get_model_schema", "list_models",
+    "list_companies", "get_session_info", "name_search", "authenticate", "complete_authentication"];
+  for (const t of leitura) assert.doesNotThrow(() => loadMap(um(t)), t);
+  const m = loadMap(`adapter: fake\nfields: {}\ngate:\n  allowTools:\n${leitura.map((t) => `    - ${t}`).join("\n")}\n`);
+  assert.deepEqual(gateSpec(m).allowTools, new Set(leitura));
+  // Segmento inteiro: "add", "set", "or" e "and" dentro de uma palavra não recusam.
+  for (const t of ["get_address", "list_settings", "search_orders", "get_candidates"]) assert.doesNotThrow(() => loadMap(um(t)), t);
+});

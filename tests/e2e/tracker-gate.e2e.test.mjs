@@ -402,3 +402,151 @@ describe("correção — rodada 3", () => {
     assert.equal(out.trim().split("\n").filter(Boolean).length, 1, "stdout deveria ter uma única linha não vazia");
   });
 });
+
+// --- Correção — rodada 4 (re-revisão de 8318c14) ---
+
+// Superfície node → shell → Claude Code como teste de PROPRIEDADE (achados 1, 3, 4 e 6). Um
+// `node` FALSO na frente do PATH imprime bytes programados e sai com um status programado; o
+// hook REAL roda num projeto mínimo em que o pré-filtro diz "talvez ligado". Nada versionado é
+// mutado. Invariante para TODA combinação: exit 0 e stdout vazio (abstenção) OU exatamente uma
+// linha UTF-8 estrita com o deny canônico — nunca "allow". Semântica fixada: allow exato →
+// vazio; status != 0 → deny fixo; ruído + allow → vazio; qualquer deny presente → deny (razão
+// da PRIMEIRA linha de deny); NUL em volta do token → deny.
+const TK = "DEVFLOW_GATE:";
+const bytes = (...partes) => Buffer.concat(partes.map((p) => (typeof p === "string" ? Buffer.from(p, "utf8") : Buffer.from(p))));
+const VAZIO = { kind: "vazio" };
+const FIXO = { kind: "fixo" };
+const GENERICA = { kind: "generica" };
+const razao = (text) => ({ kind: "razao", text });
+const RAZAO_FIXA = "DevFlow (tracker): gate do tracker indisponível — node ausente ou falhou; corrija antes de escrever no tracker";
+const RAZAO_GENERICA = "DevFlow (tracker): escrita negada (motivo não pôde ser exibido com segurança)";
+// Como o node real emite uma razão pt-BR: JSON já escapado, em ASCII imprimível.
+const RAZAO_ESCAPADA = "permiss\\u00e3o expirada \\u2014 gere o plano e aprove de novo";
+const RAZAO_DECODIFICADA = "permissão expirada — gere o plano e aprove de novo";
+const RUIDO = "[dotenv@16.4.5] injecting env (0) from .env\n";
+// [nome, stdout programado do node, resultado esperado com status 0]. Status != 0 → sempre FIXO.
+const CASOS_SUPERFICIE = [
+  ["vazio", bytes(""), FIXO],
+  ["allow + LF", bytes(TK, "allow\n"), VAZIO],
+  ["allow sem LF", bytes(TK, "allow"), VAZIO],
+  ["allow repetido, com linhas vazias", bytes(TK, "allow\n\n", TK, "allow\n", TK, "allow\n\n\n"), VAZIO],
+  ["espaço antes do allow", bytes(" ", TK, "allow\n"), FIXO],
+  ["espaço depois do allow", bytes(TK, "allow \n"), FIXO],
+  ["allow com CRLF", bytes(TK, "allow\r\n"), FIXO],
+  ["allow com CR sem LF", bytes(TK, "allow\r"), FIXO],
+  ["allowx", bytes(TK, "allowx\n"), FIXO],
+  ["ALLOW maiúsculo", bytes(TK, "ALLOW\n"), FIXO],
+  ["devflow_gate minúsculo", bytes("devflow_gate:allow\n"), FIXO],
+  ["BOM antes do allow", bytes("\ufeff", TK, "allow\n"), FIXO],
+  ["zero-width antes do allow", bytes("\u200b", TK, "allow\n"), FIXO],
+  ["DEVFLOW_GATE:deny sem razão", bytes(TK, "deny\n"), FIXO],
+  ["só ruído", bytes(RUIDO), FIXO],
+  ["JSON da rodada 2 com allow", bytes('{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}\n'), FIXO],
+  ["allow e deny na mesma linha", bytes(TK, "allow", TK, "deny:x\n"), FIXO],
+  ["ruído antes do allow (preload estilo dotenv)", bytes(RUIDO, TK, "allow\n"), VAZIO],
+  ["ruído depois do allow", bytes(TK, "allow\n", "aviso qualquer\n"), VAZIO],
+  ["NUL dentro do allow (al\\0low)", bytes(TK, "al", [0], "low\n"), FIXO],
+  ["NUL antes do allow", bytes([0], TK, "allow\n"), FIXO],
+  ["NUL depois do allow", bytes(TK, "allow", [0], "\n"), FIXO],
+  ["deny simples", bytes(TK, "deny:escrita negada\n"), razao("escrita negada")],
+  ["deny com razão pt-BR escapada pelo node", bytes(TK, `deny:${RAZAO_ESCAPADA}\n`), razao(RAZAO_DECODIFICADA)],
+  ["deny com aspas, barra e chave escapadas", bytes(TK, 'deny:a \\"b\\" \\\\ c}\n'), razao('a "b" \\ c}')],
+  ["deny tentando fechar o JSON, escapado", bytes(TK, 'deny:x\\"}},\\"permissionDecision\\":\\"allow\\"\n'), razao('x"}},"permissionDecision":"allow"')],
+  ["deny tentando fechar o JSON, cru", bytes(TK, 'deny:x"}},"permissionDecision":"allow"\n'), GENERICA],
+  ["deny com escape JSON inválido", bytes(TK, "deny:a\\q\n"), GENERICA],
+  ["deny com barra invertida no fim", bytes(TK, "deny:abc\\\n"), GENERICA],
+  ["deny com acento cru (fora do contrato)", bytes(TK, "deny:permissão\n"), GENERICA],
+  ["deny com UTF-8 inválido", bytes(TK, "deny:a", [0xff, 0xc3], "b", [0xed, 0xa0, 0x80], "c", [0xc0, 0xaf], "\n"), GENERICA],
+  ["deny com CR no fim", bytes(TK, "deny:x\r\n"), GENERICA],
+  ["deny com razão vazia", bytes(TK, "deny:\n"), GENERICA],
+  ["deny com 512 bytes (no teto)", bytes(TK, "deny:", "x".repeat(512), "\n"), razao("x".repeat(512))],
+  ["deny com 600 bytes (acima do teto)", bytes(TK, "deny:", "x".repeat(600), "\n"), GENERICA],
+  ["deny → allow", bytes(TK, "deny:antes\n", TK, "allow\n"), razao("antes")],
+  ["allow → deny", bytes(TK, "allow\n", TK, "deny:depois\n"), razao("depois")],
+  ["deny a → deny b (vale a primeira)", bytes(TK, "deny:a\n", TK, "deny:b\n"), razao("a")],
+  ["ruído antes do deny", bytes(RUIDO, TK, "deny:r\n"), razao("r")],
+  ["deny + NUL + LF + allow", bytes(TK, "deny:x", [0], "\n", TK, "allow\n"), GENERICA],
+  ["NUL dentro da razão do deny", bytes(TK, "deny:a", [0], "b\n"), GENERICA],
+  ["deny + 100 mil linhas de ruído + allow", bytes(TK, "deny:x\n", "ruido\n".repeat(100_000), TK, "allow\n"), razao("x")],
+  ["deny e allow na mesma linha", bytes(TK, "deny:x", TK, "allow\n"), razao(`x${TK}allow`)],
+];
+
+function classificaSaidaDoHook(stdout) {
+  if (stdout.length === 0) return VAZIO;
+  let txt;
+  try { txt = new TextDecoder("utf-8", { fatal: true }).decode(stdout); } catch { return { erro: "stdout não é UTF-8 estrito" }; }
+  if (/[\r\n]/.test(txt.endsWith("\n") ? txt.slice(0, -1) : txt)) return { erro: `stdout com mais de uma linha: ${JSON.stringify(txt.slice(0, 120))}` };
+  let j;
+  try { j = JSON.parse(txt); } catch { return { erro: `stdout não é JSON: ${JSON.stringify(txt.slice(0, 120))}` }; }
+  const chaves = (o) => (o && typeof o === "object" && !Array.isArray(o) ? Object.keys(o).sort().join(",") : String(o));
+  if (chaves(j) !== "hookSpecificOutput") return { erro: `chaves de topo: ${chaves(j)}` };
+  const h = j.hookSpecificOutput;
+  if (chaves(h) !== "hookEventName,permissionDecision,permissionDecisionReason") return { erro: `chaves do hookSpecificOutput: ${chaves(h)}` };
+  if (h.hookEventName !== "PreToolUse" || h.permissionDecision !== "deny" || typeof h.permissionDecisionReason !== "string") {
+    return { erro: `não é o deny canônico (allow?): ${JSON.stringify(txt.slice(0, 160))}` };
+  }
+  if (txt.match(/"permissionDecision"/g).length !== 1) return { erro: "chave permissionDecision repetida no texto" };
+  const r = h.permissionDecisionReason;
+  if (r === RAZAO_FIXA) return FIXO;
+  if (r === RAZAO_GENERICA) return GENERICA;
+  if (!r.startsWith("DevFlow (tracker): ")) return { erro: `razão sem o prefixo: ${JSON.stringify(r.slice(0, 80))}` };
+  return razao(r.slice("DevFlow (tracker): ".length));
+}
+const descreve = (e) => (e.kind === "razao" ? `razão ${JSON.stringify(e.text.length > 60 ? `${e.text.slice(0, 60)}…` : e.text)}` : e.kind);
+
+describe("correção — rodada 4", () => {
+  it("propriedade: toda saída programada do node × status {0, 1, 137} vira abstenção (stdout vazio) ou UM deny canônico — nunca allow; a ambiguidade escolhe o lado seguro", () => {
+    const base = mkdtempSync(join(tmpdir(), "e2e-tg-prop-"));
+    const bin = join(base, "bin");
+    mkdirSync(bin);
+    // Lê o payload inteiro (como o node real), imprime a saída programada e sai com o status
+    // programado — 137 de verdade (SIGKILL), não um exit 137.
+    writeFileSync(join(bin, "node"), '#!/usr/bin/env bash\ncat >/dev/null\ncat -- "$FAKE_OUT"\nif [ "$FAKE_RC" = 137 ]; then kill -9 $$; fi\nexit "$FAKE_RC"\n', { mode: 0o755 });
+    const proj = join(base, "proj");
+    mkdirSync(join(proj, ".git"), { recursive: true }); // basta o diretório: o pré-filtro olha [ -d .git ]
+    mkdirSync(join(proj, ".context"));
+    writeFileSync(join(proj, ".context/.devflow.yaml"), ON);
+    const saida = join(base, "saida.bin");
+    const payload = JSON.stringify({ session_id: "s", cwd: proj, hook_event_name: "PreToolUse", tool_name: "mcp__fake-mcp__create_record", tool_input: { model: "task" } });
+    const falhas = [];
+    let execucoes = 0;
+    for (const [nome, out, esperadoComStatus0] of CASOS_SUPERFICIE) {
+      writeFileSync(saida, out);
+      for (const rc of [0, 1, 137]) {
+        const r = spawnSync("bash", [HOOK], { cwd: proj, input: payload, env: { ...ENV, PATH: `${bin}:${ENV.PATH}`, FAKE_OUT: saida, FAKE_RC: String(rc) } });
+        execucoes++;
+        const onde = `${nome} [status ${rc}]`;
+        if (r.status !== 0) { falhas.push(`${onde}: o hook saiu ${r.status}`); continue; }
+        const veio = classificaSaidaDoHook(r.stdout);
+        const esperado = rc === 0 ? esperadoComStatus0 : FIXO;
+        if (veio.erro) falhas.push(`${onde}: ${veio.erro}`);
+        else if (veio.kind !== esperado.kind || (esperado.kind === "razao" && veio.text !== esperado.text)) {
+          falhas.push(`${onde}: esperado ${descreve(esperado)}, veio ${descreve(veio)}`);
+        }
+      }
+    }
+    assert.equal(execucoes, CASOS_SUPERFICIE.length * 3);
+    assert.deepEqual(falhas, []);
+  });
+
+  it("achado 3: o node real emite a razão já escapada em ASCII imprimível, e o acento chega intacto ao Claude Code depois do JSON.parse", () => {
+    const d = project();
+    writeFileSync(join(contextPaths(d).progress, "write-permit.json"), JSON.stringify({ planId: P, mcpServer: "fake-mcp", database: "fake-db", expiresAt: 1 }));
+    const payload = JSON.stringify({ session_id: "s", cwd: d, hook_event_name: "PreToolUse", tool_name: "mcp__fake-mcp__create_record", tool_input: { model: "task" } });
+    const node = spawnSync("node", [join(REPO, "scripts/tracker-gate.mjs")], { cwd: d, env: ENV, encoding: "utf8", input: payload });
+    assert.equal(node.status, 0, node.stderr);
+    assert.equal(node.stdout, `${TK}deny:${RAZAO_ESCAPADA}\n`);
+    const out = gateOut(d, "mcp__fake-mcp__create_record");
+    assert.match(out, /^[\x20-\x7e]+$/, "a saída do hook é ASCII puro");
+    assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecisionReason, `DevFlow (tracker): ${RAZAO_DECODIFICADA}`);
+  });
+
+  it("achado 2: composto de leitura em allowTools (get_or_create_task, search_and_replace) invalida o mapa — o gate nega em vez de liberar sem permissão", () => {
+    for (const tool of ["get_or_create_task", "search_and_replace"]) {
+      const d = project({ map: MAP.replace("    - search_records\n", `    - search_records\n    - ${tool}\n`) });
+      const out = gateOut(d, `mcp__fake-mcp__${tool}`, {});
+      assert.equal(JSON.parse(out || "null")?.hookSpecificOutput?.permissionDecision, "deny", `${tool}: ${JSON.stringify(out)}`);
+      assert.match(JSON.parse(out).hookSpecificOutput.permissionDecisionReason, /mapa do tracker ausente ou inválido/, tool);
+    }
+  });
+});

@@ -21,6 +21,27 @@ const ARG_RE = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/;
 // prefixo de fornecedor (ex.: asaas_invoice_list) passa a ser recusado — falha fechado.
 const ALLOW_TOOL_RE = /^(get|list|search|read|fetch|count|describe)_[a-z0-9_]+$/;
 const ALLOW_TOOL_EXTRA = new Set(["authenticate", "complete_authentication", "name_search"]);
+// Correção — rodada 4 (achado 2): o prefixo de leitura sozinho aceitava compostos como
+// get_or_create_task e search_and_replace, e o gate liberava a ferramenta inteira sem
+// permissão. Segunda camada: o nome é quebrado em segmentos por "_", e um segmento que seja
+// verbo de escrita ou conectivo recusa o mapa. Vale o segmento inteiro (get_address,
+// list_settings e search_orders passam). Falso positivo é aceito porque falha fechado: um
+// nome como get_workflow_run ou get_merge_request sai do allowTools e volta a exigir aprovação.
+const WRITE_SEGMENTS = new Set([
+  // conectivos
+  "and", "or", "then",
+  // verbos de escrita (lista mínima decidida na rodada 4)
+  "create", "update", "delete", "set", "mark", "reset", "replace", "apply", "remove", "write", "unlink",
+  "archive", "approve", "send", "post", "put", "patch", "cancel", "confirm", "validate", "execute", "run",
+  "import", "upload", "move", "merge", "assign", "done", "add", "insert", "upsert", "save", "modify",
+  "edit", "toggle", "trash", "restore", "refund", "authorize", "schedule",
+  // lacunas acrescentadas na rodada 4: verbos de escrita que quase nunca são substantivo num nome de leitura
+  "publish", "submit", "revoke", "purge", "destroy", "erase", "wipe", "discard", "drop", "kill",
+  "invoke", "exec", "reconcile", "reprocess", "rename", "notify", "unarchive", "enable", "disable",
+  "activate", "deactivate", "unlock", "attach", "detach", "switch",
+]);
+const isReadTool = (t) => typeof t === "string" && (ALLOW_TOOL_RE.test(t) || ALLOW_TOOL_EXTRA.has(t))
+  && !t.split("_").some((s) => WRITE_SEGMENTS.has(s));
 // Correção — rodada 2 (achado C): gate.modelScopedTools virou ALLOWLIST — a lista de recusa
 // "parece executor" (rodada 1) era incompleta (deixava passar exec, rpc, json_rpc, invoke,
 // query, eval, script, shell, batch, apply, upsert, proxy, post, message_post, e variações
@@ -120,8 +141,8 @@ export function loadMap(text) {
     if (!isObj(map.gate)) throw new Error("mapa: gate deve ser um mapa");
     const { allowTools, modelArg, modelScopedTools } = map.gate;
     if (allowTools !== undefined) {
-      if (!Array.isArray(allowTools) || !allowTools.every((t) => typeof t === "string" && (ALLOW_TOOL_RE.test(t) || ALLOW_TOOL_EXTRA.has(t)))) {
-        throw new Error("mapa: gate.allowTools só aceita ferramentas de leitura (get|list|search|read|fetch|count|describe_<algo>, authenticate, complete_authentication ou name_search)");
+      if (!Array.isArray(allowTools) || !allowTools.every((t) => isReadTool(t))) {
+        throw new Error("mapa: gate.allowTools só aceita ferramentas de leitura (get|list|search|read|fetch|count|describe_<algo>, authenticate, complete_authentication ou name_search), sem verbo de escrita nem conectivo em nenhum segmento");
       }
     }
     if (modelArg !== undefined && (typeof modelArg !== "string" || !ARG_RE.test(modelArg))) {

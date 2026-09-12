@@ -203,6 +203,9 @@ describe("gates do protocolo", () => {
     mkdirSync(join(contextPaths(d).progress, "write-permit.json"), { recursive: true });
     const r = run(d, ["approve", `--plan=${plan.planId}`]);
     assert.notEqual(r.status, 0, "approve deveria falhar com o EISDIR");
+    // Correção — rodada 4 (achado 5): a falha TEM que ser o EISDIR do rename da permissão. Se o
+    // approve passar a falhar antes, por outro motivo, o teste não prova mais a ordem.
+    assert.match(r.stderr, /EISDIR: illegal operation on a directory, rename .*write-permit\.json/);
     assert.ok(!readEvents(d).some((e) => e.ev === "approved" && e.planId === plan.planId),
       "não deveria existir approved — a ordem real (permissão antes do evento) evita esse estado inconsistente");
   });

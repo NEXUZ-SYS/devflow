@@ -58,6 +58,16 @@ function evaluateAt(cwd, payload, now) {
   return d.decision === "deny" ? d.reason : null;
 }
 
+// Correção — rodada 4 (achados 3 e 4): a razão sai daqui já escapada como corpo de string JSON,
+// só em ASCII imprimível — `\uXXXX` para DEL e não-ASCII (por unidade UTF-16: um emoji vira o
+// par de surrogates), e o escape do JSON.stringify para controle, `"` e `\`. O hook shell só
+// VALIDA esse formato (ERE positiva em LC_ALL=C, teto de 512 bytes), sem escapar nada: isso tira
+// do shell a dependência de locale, a saída de UTF-8 inválido e o laço de escape superlinear.
+export function escapeReason(reason) {
+  return JSON.stringify(String(reason)).slice(1, -1)
+    .replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 // Correção — rodada 2 (achado A): comparar contra `pathToFileURL(process.argv[1])` sem
 // realpath falha quando o caminho até este arquivo passa por symlink (--plugin-dir em
 // symlink, ~/.claude via dotfiles/stow, /home como symlink de /var/home) — o Node resolve
@@ -82,5 +92,5 @@ if (isMain) {
   // allow" de "não decidiu nada" (saída vazia por outro motivo — trata como falha, nega
   // fechado) — mas o hook shell é quem decide se vira um "allow" de verdade pro Claude Code
   // (nunca) ou nada (sempre, para allow).
-  process.stdout.write(reason ? `DEVFLOW_GATE:deny:${reason}\n` : "DEVFLOW_GATE:allow\n");
+  process.stdout.write(reason ? `DEVFLOW_GATE:deny:${escapeReason(reason)}\n` : "DEVFLOW_GATE:allow\n");
 }

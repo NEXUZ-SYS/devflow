@@ -10,26 +10,41 @@
 # incapacidade de decidir. Só entra aqui quando o pré-filtro já disse "pode haver
 # tracker ligado"; se ele disser que não há, o node nem é chamado (nada muda).
 # Correção — rodada 3 (achado N1 Critical + N3): o node NUNCA fala com o Claude Code — só
-# com este shell, por uma linha-token estrita ("DEVFLOW_GATE:allow" ou
-# "DEVFLOW_GATE:deny:<razão>"). Antes (rodada 2), o node imprimia o JSON hookSpecificOutput
-# diretamente, inclusive para allow — e um "allow" de QUALQUER hook casado pelo matcher
-# mcp__.* concede a permissão de verdade pro Claude Code, pra ferramenta INTEIRA (não só
-# "este hook não opina"). Isso abria o prompt de permissão do usuário pra TODO servidor MCP
-# do projeto (Gmail, Drive, Asaas, ...) sempre que o pré-filtro frouxo (achado B) dissesse
-# "talvez ligado". Agora: só a linha que casa EXATAMENTE o formato do token conta — ruído em
-# qualquer outra linha do stdout do node (um require barulhento, um aviso) é ignorado, nunca
-# repassado ao Claude Code (achado N3). allow vira SEMPRE stdout vazio (abstenção real —
-# devolve ao fluxo normal de permissão do host, nunca uma concessão). deny é composto por
-# este shell, nunca copiado cru do node; a razão só entra se não tiver caractere de
-# controle (linha C0/DEL) — senão cai numa razão fixa genérica.
+# com este shell, por linhas-token estritas ("DEVFLOW_GATE:allow" ou
+# "DEVFLOW_GATE:deny:<razão>"). Um "allow" de QUALQUER hook casado pelo matcher mcp__.*
+# concede a permissão de verdade pro Claude Code, pra ferramenta INTEIRA (não é "este hook
+# não opina"). Por isso allow vira SEMPRE stdout vazio (abstenção real — devolve ao fluxo
+# normal de permissão do host), e o deny é composto por este shell, nunca copiado do node.
+# Correção — rodada 4 (achados 1, 3 e 4): na ambiguidade, o lado seguro. O shell lê TODAS
+# as linhas do node; um NUL vira \001 antes da substituição de comando (o bash descartaria
+# o NUL em silêncio, e "al\0low" viraria um allow exato). Ordem da decisão:
+#   1. status do node != 0 → deny fixo;
+#   2. existe QUALQUER linha "DEVFLOW_GATE:deny:<razão>" → deny, com a razão da PRIMEIRA;
+#   3. sem deny, existe >= 1 linha exatamente "DEVFLOW_GATE:allow" → abstenção;
+#   4. qualquer outra coisa (vazio, só ruído, quase-token) → deny fixo.
+# Ruído + allow continua abstenção: um preload estilo dotenv imprime no stdout, e negar todo
+# MCP nesses projetos seria regressão. A razão chega do node já escapada como corpo de
+# string JSON em ASCII imprimível; o shell só VALIDA (LC_ALL=C, ERE positiva, teto de 512
+# bytes) e, se não passar, usa a razão genérica — sem escapar nada, sem depender de locale
+# e sem laço sobre a entrada. As razões fixas também vão escapadas: a saída é sempre ASCII.
+# Travado pelo teste de propriedade de tests/e2e/tracker-gate.e2e.test.mjs (rodada 4).
 set -u
+# grep, [[ =~ ]] e ${#var} trabalham em bytes, com o mesmo resultado em qualquer locale.
+export LC_ALL=C
 INPUT=$(cat)
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_ROOT="$(cd "${HOOK_DIR}/.." && pwd)"
 . "${HOOK_DIR}/progress-lib.sh"
 
-DENY_INDISPONIVEL='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"DevFlow (tracker): gate do tracker indisponível — node ausente ou falhou; corrija antes de escrever no tracker"}}'
-RAZAO_GENERICA='escrita negada (motivo não pôde ser exibido com segurança)'
+DENY_INDISPONIVEL='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"DevFlow (tracker): gate do tracker indispon\u00edvel \u2014 node ausente ou falhou; corrija antes de escrever no tracker"}}'
+RAZAO_GENERICA='escrita negada (motivo n\u00e3o p\u00f4de ser exibido com seguran\u00e7a)'
+# Corpo de string JSON: ASCII imprimível sem " nem \ soltos, ou um escape JSON válido.
+RAZAO_RE='^([] !#-Z^-~[]|\\["\\/bfnrt]|\\u[0-9A-Fa-f]{4})+$'
+RAZAO_MAX=512
+
+emite_deny() {
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"DevFlow (tracker): %s"}}' "$1"
+}
 
 P_CWD=$(devflow_payload_cwd "$INPUT") || P_CWD=""
 SEEN=$'\n'
@@ -41,30 +56,30 @@ for C in "$PWD" ${P_CWD:+"$P_CWD"} ${CLAUDE_PROJECT_DIR:+"$CLAUDE_PROJECT_DIR"};
       printf '%s' "$DENY_INDISPONIVEL"
       exit 0
     fi
-    OUT=$(printf '%s' "$INPUT" | node "${PLUGIN_ROOT}/scripts/tracker-gate.mjs" 2>/dev/null)
+    # pipefail só dentro da substituição: o status que sai é o do node (ou o do printf, se o
+    # node não ler o payload inteiro — deny, o lado seguro). O tr não deixa o NUL sumir.
+    OUT=$(set -o pipefail; printf '%s' "$INPUT" | node "${PLUGIN_ROOT}/scripts/tracker-gate.mjs" 2>/dev/null | tr '\000' '\001')
     RC=$?
     if [ "$RC" -eq 0 ]; then
-      # Só a ÚLTIMA linha que casa EXATAMENTE o token conta — ruído numa linha qualquer
-      # (antes ou depois) nunca vira parte da decisão nem escapa pro Claude Code.
-      TOKEN=$(printf '%s\n' "$OUT" | grep -E '^DEVFLOW_GATE:(allow|deny:.*)$' | tail -n 1)
-      case "$TOKEN" in
-        "DEVFLOW_GATE:allow")
-          exit 0 # abstenção real: stdout vazio — NUNCA um "allow" explícito pro Claude Code
-          ;;
-        DEVFLOW_GATE:deny:*)
-          REASON="${TOKEN#DEVFLOW_GATE:deny:}"
-          case "$REASON" in
-            *[[:cntrl:]]*) REASON="$RAZAO_GENERICA" ;; # fora do charset seguro: razão fixa
-          esac
-          REASON="${REASON//\\/\\\\}"
-          REASON="${REASON//\"/\\\"}"
-          printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"DevFlow (tracker): %s"}}' "$REASON"
+      LINHA=$(printf '%s\n' "$OUT" | grep -m 1 -E '^DEVFLOW_GATE:deny:')
+      case $? in
+        0)
+          RAZAO="${LINHA#DEVFLOW_GATE:deny:}"
+          if [ "${#RAZAO}" -gt "$RAZAO_MAX" ] || ! [[ $RAZAO =~ $RAZAO_RE ]]; then
+            RAZAO="$RAZAO_GENERICA" # fora do formato escapado ou acima do teto: razão fixa
+          fi
+          emite_deny "$RAZAO"
           exit 0
+          ;;
+        1)
+          if printf '%s\n' "$OUT" | grep -qxF 'DEVFLOW_GATE:allow'; then
+            exit 0 # abstenção real: stdout vazio — NUNCA um "allow" explícito pro Claude Code
+          fi
           ;;
       esac
     fi
-    # RC != 0, OU nenhuma linha bateu o formato exato do token (silêncio, ruído sozinho,
-    # symlink quebrando a guarda de main, formato divergente) — falha do gate, nega fechado.
+    # Status != 0, erro do grep, ou nenhuma linha de token exata (silêncio, só ruído, NUL em
+    # volta do token, formato divergente) — falha do gate, nega fechado.
     printf '%s' "$DENY_INDISPONIVEL"
     exit 0
   fi
