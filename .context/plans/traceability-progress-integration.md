@@ -176,7 +176,7 @@ generated: "2026-09-11"
 status: filled
 progress: 6
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-11T22:25:39.055Z"
+lastUpdated: "2026-09-13T00:34:53.738Z"
 ---
 
 # Rastreabilidade de execução com tracker externo
@@ -220,7 +220,7 @@ lastUpdated: "2026-09-11T22:25:39.055Z"
 
 ## Execution History
 
-> Last updated: 2026-09-11T22:25:39.055Z | Progress: 6%
+> Last updated: 2026-09-13T00:34:53.738Z | Progress: 6%
 
 ### phase-1 [DONE]
 - Started: 2026-09-11T19:04:30.300Z
@@ -258,4 +258,27 @@ Defeitos que vieram do plano e foram corrigidos nas rodadas de revisão:
 
 Sensores do contrato E, todos verdes: lint, unit 2384/2384, integration 192/192 e e2e.
 - [ ] Step 2: Task 7: shim post-commit/post-rewrite e instalador só em .git/hooks (trecho impresso sob core.hooksPath) *(in progress)*
-  - Notes: Task 7 em andamento: shim post-commit/post-rewrite e instalador só em .git/hooks (D12), com o trecho inserido logo após o `#!` num hook alheio e saída 3 sob core.hooksPath ou lefthook. Regressão obrigatória: tests/hooks/test-post-merge-mempalace.sh (17/17 antes da mudança).
+  - Notes: Task 7 CONCLUÍDA (commits d690d67, a4093c4, 782820a), com revisão e duas rodadas de correção. O passo fica como "em andamento" de propósito: marcar como concluído dispara commit automático sem pathspec no dotcontext, e o índice tem 22 renames do operador. A fonte real de estado é o ledger SDD.
+
+Entregue: shim post-commit/post-rewrite (saída zero em 4 shells, 2 processos git, recusa symlink) e instalador só em .git/hooks. Corrigido na revisão: backup do hook do usuário que se autodestruía no upgrade, escrita através de symlink no install e no uninstall, detecção de lefthook por glob, erro de I/O com código próprio e mensagens em pt-BR.
+
+Regressão do post-merge: 17/17 antes e depois. Unit 2384, integration 226.
+- [ ] Step 3: Tasks 8-12: CLI, protocolo de sync, gate PreToolUse, adaptador falso com e2e e hooks do plugin *(in progress)*
+  - Notes: Grupo "Tasks 8-12" em andamento. O status fica em "em andamento" de propósito: marcar como concluído dispara um commit automático sem pathspec, e o índice tem 22 renames do operador.
+
+- **Task 8 (CLI local):** concluída. Commits d4ac694 e c016b86.
+- **Task 9 (protocolo de sync):** concluída após 5 rodadas. Commits 75c721a, f7a0914, be06be9, 3cf7fc3, 8fade02 e c0c4e73.
+  - Entregas: evento `push_pending` e recorte do lote aberto pelo último fechamento.
+  - A redação de segredos foi redesenhada para reconhecer o token antes de decidir. Ela continua best-effort por denylist; a garantia é o portão humano D11.
+- **Task 10 (gate de escrita D11 no PreToolUse):** concluída após 4 rodadas. Commits c91883a, 0d7fadc, da606c0, 8318c14 e 477ec37.
+  - Fechados: $PWD fora dos candidatos, falha do node virando allow, executor genérico, bypass por symlink e falso negativo do pré-filtro.
+  - A rodada 2 passou a emitir `permissionDecision: allow`, que pula o prompt de permissão. A rodada 3 corrigiu: o gate nunca mais emite allow, e abster-se é stdout vazio.
+  - `allowTools` virou allowlist de leitura, com uma camada por segmento contra nomes compostos. Na ambiguidade, o parser do shell escolhe o lado seguro.
+  - Entrou um teste de propriedade com node falso, 2376 saídas enumeradas pelo revisor.
+- **Task 11 (adaptador falso, e2e do ciclo, ataque por clone):** concluída após 2 rodadas. Commits ba159c5, 251f12b e 9576b48.
+  - O e2e agora prova por mutação: idempotência do lado do plugin, propagação de progressHome e ausência de write-permit na recusa.
+  - O tracker-fake recusa symlink no --remote e no --items, grava via tmp+rename, valida a forma do estado e não ecoa conteúdo no stderr.
+  - O guard do finalize-pure passou a cobrir as 11 libs progress-*/tracker-*, com teste de trava.
+- **Task 12 (hooks do plugin):** a seguir, depois do checkpoint 2 com o operador.
+
+Sensores verdes em 9576b48: unit 2536, integration 282, e2e 67.
