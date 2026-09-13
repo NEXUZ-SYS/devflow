@@ -1,20 +1,28 @@
 #!/usr/bin/env node
 // scripts/tracker-fake.mjs — adaptador falso do contrato de 4 operações (ADR-015).
 // O "tracker" é um JSON local. Serve à CI, a demonstrações e (Task 15) à skill de
-// exemplo — não é só um utilitário de teste, então trata o alvo de --remote como
-// dado NÃO-confiável: recusa symlink no próprio arquivo e no diretório-pai (lstat,
-// sem seguir — correção, rodada 1, achado m5), escreve por arquivo temporário no
-// MESMO diretório + renameSync (nunca writeFileSync direto no alvo, para um
-// symlink plantado depois da checagem virar substituição, não escrita através
-// dele) e recusa estado com forma inesperada antes de aceitar qualquer campo dele.
-// Resíduo declarado: ao contrário de scripts/lib/progress-fs.mjs, NÃO confere a
-// cadeia de diretórios acima do pai de --remote nem a prende à raiz de um
-// projeto — não é contido pela mesma garantia. Não use com --remote apontando
-// para dentro de um clone não confiável sem essa cadeia já verificada por outra
-// camada (a CLI recusa runtime versionado antes do describe).
+// exemplo — não é só um utilitário de teste, então trata o alvo de --remote e de
+// --items como dado NÃO-confiável: recusa symlink no próprio arquivo e no
+// diretório-pai (lstat, sem seguir — correção, rodada 1, achado m5), escreve por
+// arquivo temporário no MESMO diretório + renameSync (nunca writeFileSync direto
+// no alvo, para um symlink plantado depois da checagem virar substituição, não
+// escrita através dele), recusa estado com forma inesperada antes de aceitar
+// qualquer campo dele, e nunca ecoa o CONTEÚDO de um arquivo malformado na
+// mensagem de erro (achado m4-d, rodada 2: esse stderr pode chegar ao contexto
+// de um agente, via a skill da Task 15).
+// Resíduo declarado (achado m4-c, rodada 2): a checagem de symlink cobre só o
+// próprio arquivo e o diretório-pai IMEDIATO, com lstat — TOCTOU (o pai vira
+// symlink DEPOIS do lstat, antes do rename) e os ancestrais ACIMA do pai (que
+// não são conferidos e SÃO seguidos) ficam fora, ao contrário de
+// scripts/lib/progress-fs.mjs, que anda a cadeia inteira e prende o caminho
+// real à raiz do projeto. Isso é aceitável porque --remote/--items sempre
+// chegam aqui já dentro de .context/runtime/progress/, e a CLI (progress-cli.mjs)
+// recusa runtime versionado antes de qualquer sync-plan — quem orquestra este
+// adaptador por fora da CLI deve parar se o sync-plan recusar, em vez de chamar
+// tracker-fake.mjs direto contra um clone não verificado.
 // Uso: tracker-fake.mjs <describe|resolve|create_anchor|push> --remote=<arquivo.json>
 //        [--branch=<b>] [--title=<t>] [--type=<t>] [--items=<arquivo|->]
-import { existsSync, lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -63,12 +71,15 @@ function arg(argv, name) {
   return hit === undefined ? undefined : hit.slice(name.length + 3);
 }
 
-// lstat NUNCA segue o link final — ausente (ENOENT) não é recusado, é o caso
-// normal da 1ª escrita. existsSync/readFileSync SEGUEM symlink, por isso não
-// servem para esta checagem.
+// lstat NUNCA segue o link final — ausente (ENOENT) não é recusado, é o caso normal
+// da 1ª escrita. Qualquer OUTRO erro do lstat (permissão, ELOOP num ciclo de
+// symlinks, etc.) é dúvida, não ausência — relançado, nunca engolido (achado
+// m4-b, rodada 2). existsSync/readFileSync SEGUEM symlink, por isso não servem
+// para esta checagem.
 function refuseSymlink(p, label) {
   let st;
-  try { st = lstatSync(p); } catch { return; }
+  try { st = lstatSync(p); }
+  catch (e) { if (e.code === "ENOENT") return; throw e; }
   if (st.isSymbolicLink()) throw new Error(`recusado: ${label} é symlink`);
 }
 
@@ -85,19 +96,47 @@ function readState(remote) {
   if (!existsSync(remote)) return structuredClone(DEFAULT);
   let parsed;
   try { parsed = JSON.parse(readFileSync(remote, "utf-8")); }
-  catch { throw new Error("estado malformado: JSON inválido"); }
+  catch { throw new Error("estado malformado: JSON inválido"); } // nunca ecoa o conteúdo do arquivo
   if (!validState(parsed)) throw new Error("estado malformado: forma inesperada (database/user/progressHome/nextId/tasks/records)");
   return parsed;
 }
 
-// Nunca escreve ATRAVÉS do alvo: cria um temporário no MESMO diretório e troca
-// por rename — um symlink plantado depois da leitura (TOCTOU) é substituído,
-// nunca seguido, porque rename troca a entrada de diretório, não o conteúdo.
+// Achado m4-d (rodada 2): --items é tão não-confiável quanto --remote (a Task 15 lê o
+// stderr disto de volta) — mesma recusa de symlink, e o erro de parse/forma nunca
+// ecoa o conteúdo lido.
+function readItemsRequest(src) {
+  if (src !== "-") {
+    refuseSymlink(src, "--items");
+    refuseSymlink(dirname(src), "diretório-pai de --items");
+  }
+  const raw = src === "-" ? readFileSync(0, "utf-8") : readFileSync(src, "utf-8");
+  let req;
+  try { req = JSON.parse(raw); }
+  catch { throw new Error("--items não é JSON válido"); } // nunca ecoa o conteúdo do arquivo
+  if (!req || typeof req !== "object" || Array.isArray(req) || (req.items !== undefined && !Array.isArray(req.items))) {
+    throw new Error("--items: forma inesperada (esperado objeto com 'items' como array)");
+  }
+  return req;
+}
+
+// Nunca escreve ATRAVÉS do alvo: cria um temporário no MESMO diretório e troca por
+// rename — um symlink plantado no CAMINHO FINAL depois da leitura (TOCTOU) é
+// substituído, nunca seguido, porque rename troca a entrada de diretório, não o
+// conteúdo (isso vale só para o componente final do caminho — o diretório-pai
+// trocado por symlink depois do lstat, ou um ancestral acima dele, não tem essa
+// garantia; ver o resíduo declarado no cabeçalho). Achado m4-a (rodada 2): se o
+// rename falhar (ex.: diretório-pai virou não-diretório entre o lstat e aqui), o
+// temporário é removido antes de relançar — nunca fica para trás.
 function writeStateAtomic(remote, state) {
   const dir = dirname(remote);
   const tmp = join(dir, `.${basename(remote)}.${process.pid}.${Date.now()}.tmp`);
   writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { flag: "wx" });
-  renameSync(tmp, remote);
+  try {
+    renameSync(tmp, remote);
+  } catch (e) {
+    try { unlinkSync(tmp); } catch { /* melhor esforço: não mascarar o erro original do rename */ }
+    throw e;
+  }
 }
 
 function main(argv) {
@@ -113,7 +152,8 @@ function main(argv) {
   else if (op === "create_anchor") out = createAnchorOp(state, { branch: arg(argv, "branch"), title: arg(argv, "title"), type: arg(argv, "type") });
   else if (op === "push") {
     const src = arg(argv, "items");
-    const req = JSON.parse(src === "-" ? readFileSync(0, "utf-8") : readFileSync(src, "utf-8"));
+    if (!src) throw new Error("--items obrigatório");
+    const req = readItemsRequest(src);
     out = pushOp(state, { progressHome: req.progressHome, items: req.items ?? [] });
   } else throw new Error("op desconhecida (use describe|resolve|create_anchor|push)");
   writeStateAtomic(remote, state);

@@ -12,6 +12,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+// Correção — rodada 2 (achado 5): importa a função REAL em vez de reimplementar o
+// formato de idempotencyKey num helper à parte (refOfCommitKey, comentário incoerente
+// com o próprio código — o comentário dizia "sem reimplementar" e reimplementava).
+import { idempotencyKey } from "../../scripts/lib/progress-ledger.mjs";
 
 const REPO = resolve(import.meta.dirname, "../..");
 const CLI = join(REPO, "scripts/progress-cli.mjs");
@@ -29,9 +33,12 @@ after(() => { for (const d of TMP_DIRS.splice(0)) { try { rmSync(d, { recursive:
 
 const HOME = mkTmp("e2e-pc-home-");
 // m6: hooks do git e o ambiente herdado podem trazer GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE/
-// pathspecs mágicos/GIT_CONFIG_* — qualquer um muda silenciosamente para qual repositório
-// ou índice a chamada aponta. Removidos explicitamente, como scripts/lib/progress-git.mjs
-// já faz para toda chamada real ao git (STRIP_EXACT).
+// pathspecs mágicos/GIT_CONFIG_*/GIT_TEMPLATE_DIR/datas de autor-commiter fixas — qualquer
+// um muda silenciosamente para qual repositório ou índice a chamada aponta, ou fixa um
+// carimbo de tempo que os testes de amend/rewritten dependem de ver avançar. Correção —
+// rodada 2 (achado 6): o conjunto abaixo é MAIOR que o STRIP_EXACT de
+// scripts/lib/progress-git.mjs (que limpa toda chamada real ao git) — ali GIT_TEMPLATE_DIR
+// e as datas de autor/commiter não entram, porque aquele código nunca faz commit, só lê.
 const ENV = {
   ...process.env, HOME, GIT_CONFIG_GLOBAL: join(HOME, ".gitconfig"), GIT_CONFIG_SYSTEM: "/dev/null",
   GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
@@ -39,9 +46,9 @@ const ENV = {
 delete ENV.CLAUDE_PLUGIN_ROOT;
 for (const k of [
   "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
-  "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_TEMPLATE_DIR",
   "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
-  "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE",
 ]) delete ENV[k];
 
 const ON = "tracker:\n  enabled: true\n  adapter: fake\n  mcpServer: fake-mcp\n  expect:\n    database: fake-db\n";
@@ -68,10 +75,6 @@ const fake = (remote, args) => ok(spawnSync("node", [FAKE, ...args, `--remote=${
 const record = (d, planId, op, result) => cli(d, ["record", `--plan=${planId}`, `--op=${op}`, "--result=-"], JSON.stringify(result));
 const remoteState = (remote) => JSON.parse(readFileSync(remote, "utf8"));
 const ledgerEvents = (d) => readFileSync(join(d, ".context/runtime/progress/ledger.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-// idempotencyKey(p) = `devflow:<origin>:<kind>` (scripts/lib/progress-ledger.mjs) e um
-// item de commit tem key = `commit:<origin>` (keyOf) — mesmo <origin> nos dois. Deriva o
-// `ref` esperado no tracker fake a partir da key do plano, sem reimplementar a função.
-const refOfCommitKey = (key) => `devflow:${key.slice("commit:".length)}:commit`;
 
 function syncAll(d, remote, hours = () => ({})) {
   const plan = ok(cli(d, ["sync-plan"]));
@@ -119,8 +122,10 @@ describe("ciclo completo com tracker-fake", () => {
     assert.ok(st.records.every((r) => r.kind === "timesheet" && r.hours > 0 && r.task === taskRef), "todo registro aponta para a tarefa criada, não para uma string qualquer");
     assert.equal(st.tasks[0].title, "corrigir desconto progressivo");
     const hoursByRef = Object.fromEntries(st.records.map((r) => [r.ref, r.hours]));
-    for (const [key, hours] of Object.entries(hoursByKey)) {
-      assert.equal(hoursByRef[refOfCommitKey(key)], hours, `a hora aprovada para ${key} tem de chegar ao registro certo do tracker`);
+    // idempotencyKey vem da lib real: cada item do plano já carrega `kind` e `origin`
+    // (commitItem, scripts/lib/progress-sync.mjs), a mesma forma que a função espera.
+    for (const item of planCheck.items) {
+      assert.equal(hoursByRef[idempotencyKey(item)], hoursByKey[item.key], `a hora aprovada para ${item.key} tem de chegar ao registro certo do tracker`);
     }
 
     fake(remote, ["push", `--items=${itemsFile}`]);
@@ -198,12 +203,22 @@ describe("ciclo completo com tracker-fake", () => {
     assert.equal(remoteState(remote).records.length, 2);
   });
 
+  // Correção — rodada 2 (achado m2 parcial): `deepEqual(remoteState, before)` não tinha
+  // como falhar — nada além do próprio fake grava em fake-remote.json, e este teste nunca
+  // chama o fake. Prova o nome de outro jeito: o LEDGER LOCAL (o que "acumula" de verdade)
+  // tem exatamente o evento que o shim deveria escrever, e nada foi aprovado.
   it("sem adaptador: commit segue, ledger acumula, tracker intocado", () => {
-    const { d, remote } = project();
-    const before = remoteState(remote); // m2: prova o NOME do teste — o estado INTEIRO
-    commit(d, "a.txt", "fix: a");        // fica igual, não só records.length (trivial
-    assert.equal(ok(cli(d, ["status"])).pending, 1); // aqui: nada nesse teste chama o fake).
-    assert.deepEqual(remoteState(remote), before, "tracker intocado: estado inteiro igual ao inicial, não só records vazio");
+    const { d } = project();
+    commit(d, "a.txt", "fix: a");
+    const head = g(d, "rev-parse", "HEAD");
+    assert.equal(ok(cli(d, ["status"])).pending, 1);
+    const events = ledgerEvents(d);
+    const observed = events.filter((e) => e.ev === "observed");
+    assert.equal(observed.length, 1, "exatamente 1 evento 'observed' no ledger");
+    assert.equal(observed[0].hash, head, "o hash observado é o HEAD do commit");
+    assert.equal(observed[0].branch, "fix/desconto");
+    assert.ok(!events.some((e) => e.ev === "described"), "sem adaptador: nenhum 'describe' rodou, sem evento 'described'");
+    assert.ok(!existsSync(join(d, ".context/runtime/progress/write-permit.json")), "sem describe/approve: write-permit.json não existe");
   });
 
   // I3: sem write-permit.json e sem 'described'/'approved' no ledger prova que NADA foi
@@ -277,6 +292,11 @@ describe("clone hostil (reprodução da PoC da fase R)", () => {
     assert.equal(r.status, 1);
     assert.match(r.stderr, /symlink|versionado/);
     assert.deepEqual(readdirSync(join(fora, "progress")), [], "o shim não pode escrever o ledger fora do repo, mesmo com o diretório já existindo através do symlink");
+    // Correção — rodada 2 (achado 2): a asserção acima só olha DENTRO de fora/progress/ —
+    // pega escrita através do symlink na progress/, mas não uma criação direto na RAIZ de
+    // fora (ex.: algo que resolvesse .context/runtime como o próprio 'fora' e criasse
+    // outro arquivo/dir ali, fora de progress/). Esta cobre esse caso.
+    assert.deepEqual(readdirSync(fora), ["progress"], "nada além do 'progress/' pré-existente pode aparecer na raiz de 'fora'");
   });
 });
 
@@ -320,5 +340,48 @@ describe("tracker-fake: recusa symlink e estado malformado", () => {
     assert.equal(r.status, 1);
     assert.match(r.stderr, /malformado/);
     assert.equal(readFileSync(remote, "utf8"), malformado, "estado malformado não pode ser sobrescrito");
+  });
+
+  // Correção — rodada 2 (achado m4-d): --items é tão não-confiável quanto --remote — a
+  // skill da Task 15 lê este stderr de volta para o contexto do agente. Contra o
+  // tracker-fake de 251f12b, --items seguia symlink e o JSON.parse sem try/catch ecoava
+  // o conteúdo do arquivo na mensagem de erro nativa do V8.
+  const validRemote = () => {
+    const dir = mkTmp("e2e-fake-items-remote-");
+    const remote = join(dir, "remote.json");
+    writeFileSync(remote, JSON.stringify({ database: "fake-db", user: "u", progressHome: "timesheet", nextId: 1, tasks: [], records: [] }));
+    return remote;
+  };
+
+  it("--items symlink para um arquivo de fora: recusa, status 1", () => {
+    const remote = validRemote();
+    const alvoDir = mkTmp("e2e-fake-items-alvo-");
+    const alvo = join(alvoDir, "alvo.json");
+    writeFileSync(alvo, JSON.stringify({ progressHome: "timesheet", items: [] }));
+    const itemsDir = mkTmp("e2e-fake-items-link-");
+    const itemsPath = join(itemsDir, "items.json");
+    symlinkSync(alvo, itemsPath);
+    const r = spawnSync("node", [FAKE, "push", `--remote=${remote}`, `--items=${itemsPath}`], { env: ENV, encoding: "utf8" });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /symlink/);
+  });
+
+  it("--items com conteúdo não-JSON: recusa sem ecoar o conteúdo", () => {
+    const remote = validRemote();
+    const itemsDir = mkTmp("e2e-fake-items-bad-");
+    const itemsPath = join(itemsDir, "items.json");
+    writeFileSync(itemsPath, "SEGREDO-123 nao-json");
+    const r = spawnSync("node", [FAKE, "push", `--remote=${remote}`, `--items=${itemsPath}`], { env: ENV, encoding: "utf8" });
+    assert.equal(r.status, 1);
+    assert.doesNotMatch(r.stderr, /SEGREDO-123/, "o stderr não pode ecoar o conteúdo de --items (vai para o contexto do agente na skill da Task 15)");
+  });
+
+  it("--remote com conteúdo não-JSON: recusa sem ecoar o conteúdo", () => {
+    const dir = mkTmp("e2e-fake-remote-bad-");
+    const remote = join(dir, "remote.json");
+    writeFileSync(remote, "SEGREDO-456 nao-json");
+    const r = spawnSync("node", [FAKE, "describe", `--remote=${remote}`], { env: ENV, encoding: "utf8" });
+    assert.equal(r.status, 1);
+    assert.doesNotMatch(r.stderr, /SEGREDO-456/, "o stderr não pode ecoar o conteúdo de --remote");
   });
 });

@@ -78,14 +78,18 @@ test("o guard cobre os fatos do git do Progresso", () => {
 // sozinha nessa lista, e ficaria fora do guard sem ninguém perceber (mesma classe do
 // gap que abriu este arquivo: um controle que só existe até alguém esquecer de
 // atualizar uma lista). Varre os dois diretórios de verdade (readdirSync, não TARGETS)
-// e reprova, nomeando o arquivo, se algum progress-*/tracker-*.mjs (fora de *.test.mjs)
-// não estiver no conjunto guardado.
+// e reprova, nomeando o arquivo, se algum progress-*/tracker-*.mjs não estiver no
+// conjunto guardado.
+// Correção — rodada 2 (achado m2/3): a exceção de *.test.mjs abria uma brecha — um
+// scripts/lib/progress-evil.test.mjs (nada impede um teste de existir ali) ficaria
+// fora do guard sem a trava reprovar. Removida: TODO progress-*/tracker-*.mjs conta,
+// teste ou não. Hoje não existe nenhum progress-*/tracker-* de teste nesses diretórios.
 test("trava: todo progress-*/tracker-*.mjs de scripts/ e scripts/lib/ está sob o guard", () => {
   const guardedPaths = new Set(guarded.map((g) => g.path));
   const PATTERN = /^(progress|tracker)-.*\.mjs$/;
   for (const dir of [join(root, "scripts/lib/"), join(root, "scripts/")]) {
     for (const f of readdirSync(dir)) {
-      if (!PATTERN.test(f) || f.endsWith(".test.mjs")) continue;
+      if (!PATTERN.test(f)) continue;
       const p = join(dir, f);
       assert.ok(guardedPaths.has(p), `${p} é progress-*/tracker-*.mjs mas não está sob o guard do finalize-pure`);
     }
