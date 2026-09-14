@@ -51,4 +51,45 @@ describe("skills e comando do Progresso", () => {
     assert.match(c, /devflow:tracker-sync/);
     assert.match(c, /devflow:progress-ops/);
   });
+
+  it("I1: texto livre nunca entre aspas duplas cruas; heredoc nas skills que criam texto de terceiros", () => {
+    for (const s of ["progress-ops", "tracker-sync", "tracker-fake"]) {
+      const src = read(`skills/${s}/SKILL.md`);
+      assert.ok(!src.includes('="<'), `${s}: template de texto cru entre aspas duplas`);
+    }
+    for (const s of ["progress-ops", "tracker-fake"]) {
+      const src = read(`skills/${s}/SKILL.md`);
+      assert.ok(src.includes("<<'DEVFLOW_EOF'"), `${s}: sem heredoc DEVFLOW_EOF`);
+    }
+  });
+
+  it("I2: resultado do adaptador nunca em arquivo intermediário no runtime; tracker-fake usa caminho absoluto da árvore principal", () => {
+    for (const s of ["progress-ops", "tracker-sync", "tracker-fake"]) {
+      const src = read(`skills/${s}/SKILL.md`);
+      assert.ok(!src.includes("adapter-<op>.json"), `${s}: ainda referencia adapter-<op>.json`);
+      assert.ok(!src.includes('R=".context/runtime/progress'), `${s}: R relativo ao cwd`);
+    }
+    const sync = read("skills/tracker-sync/SKILL.md");
+    assert.ok(sync.includes("--result=-"), "tracker-sync sem --result=-");
+    const fake = read("skills/tracker-fake/SKILL.md");
+    for (const t of ["--items=-", "--result=-", "git rev-parse --path-format=absolute --git-common-dir"]) {
+      assert.ok(fake.includes(t), `tracker-fake sem '${t}'`);
+    }
+  });
+
+  it("I3: lote sem destino não é aprovado; negação depois do approve não reabre o describe", () => {
+    const s = read("skills/tracker-sync/SKILL.md");
+    for (const t of ["nada enviável", "willCreate", "ficou aberto"]) assert.ok(s.includes(t), `tracker-sync sem '${t}'`);
+    assert.ok(!/PreToolUse[^\n]*Volte ao Passo 1/.test(s), "tracker-sync ainda manda voltar ao Passo 1 após negação do PreToolUse");
+  });
+
+  it("moldura: o Passo 4 envolve os dados do tracker em UNTRUSTED_TRACKER_DATA", () => {
+    const s = read("skills/tracker-sync/SKILL.md");
+    const start = s.indexOf("## Passo 4");
+    const end = s.indexOf("## Passo 5");
+    assert.ok(start >= 0 && end > start, "Passo 4/Passo 5 não encontrados");
+    const trecho = s.slice(start, end);
+    assert.ok(trecho.includes("<UNTRUSTED_TRACKER_DATA>"), "Passo 4 sem tag de abertura");
+    assert.ok(trecho.includes("</UNTRUSTED_TRACKER_DATA>"), "Passo 4 sem tag de fechamento");
+  });
 });
