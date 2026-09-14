@@ -121,6 +121,7 @@ describe("fiação nos fluxos", () => {
     const s = between(read("skills/prevc-validation/SKILL.md"), "## Step 6.5", "## Anti-Patterns");
     for (const t of ["on-finish --branch", "QUICK", "SMALL", "devflow:tracker-sync", "report-only"]) assert.ok(s.includes(t), t);
     assert.doesNotMatch(s, /--autonomy=</, "sem autonomia livre no argumento");
+    assert.ok(s.includes('[ -n "$BRANCH" ]'), "sem o guard de HEAD destacado (achado I3)");
   });
 
   it("prevc-confirmation roda o on-finish ANTES do Step 4 (merge), separado do autoFinish", () => {
@@ -131,5 +132,28 @@ describe("fiação nos fluxos", () => {
     const s = src.slice(i, j);
     for (const t of ["on-finish --branch", "devflow:tracker-sync", "autoFinish", "antes do merge"]) assert.ok(s.includes(t), t);
     assert.doesNotMatch(s, /--autonomy=</);
+    assert.ok(s.includes('[ -n "$BRANCH" ]'), "sem o guard de HEAD destacado (achado I3)");
+  });
+
+  // Achado I1 (rodada 1): o passo 5 da §4.8 (impressão digital) invocava a operação `describe`
+  // sem deixar claro que é só describe — a definição genérica de `describe` na tracker-fake
+  // inclui um `| record`, que falha aqui (tracker ainda desligado, sem planId).
+  it("config §4.8 passo 5: impressão digital só com describe (sem record); contrato completo fica pro primeiro sync", () => {
+    const s = between(read("skills/config/SKILL.md"), "### 4.8", "### 5. Se `.context/.devflow.yaml` já existe");
+    const passo5 = between(s, "5. Impressão digital", "6. Pergunte o cronômetro");
+    assert.ok(passo5, "passo 5 não encontrado");
+    assert.doesNotMatch(passo5, /\brecord\b/, "passo 5 não deve rodar record (tracker ainda não ligado)");
+    assert.match(passo5, /primeiro sync/, "passo 5 precisa citar que o contrato completo só é validado no primeiro sync");
+  });
+
+  // Achado I2 (rodada 1): com .context/.devflow.yaml já existente, a §5 (painel/menu/patch)
+  // não tinha nenhuma unidade de tracker — a promessa do project-init ("pode ser ligado depois
+  // com /devflow config") ficava sem caminho de verdade.
+  it("config §5: tracker alcançável no projeto já configurado (painel, 'Reconfigurar tudo' e patch incremental)", () => {
+    const s = between(read("skills/config/SKILL.md"), "### 5. Se `.context/.devflow.yaml` já existe", "## Ações disponíveis");
+    assert.ok(s, "a §5 precisa existir antes de 'Ações disponíveis'");
+    assert.match(s, /Rastreabilidade/, "painel 5.1 sem a área de tracker");
+    assert.match(s, /Steps 2→4\.8/, "menu 5.2 'Reconfigurar tudo' não cobre a §4.8");
+    assert.match(s, /§4\.8/, "patch 5.3 não referencia a §4.8");
   });
 });

@@ -198,6 +198,7 @@ Feche o ciclo do Progresso **antes do merge**. Depois dele (squash e branch apag
 
 ```bash
 BRANCH=$(git branch --show-current)
+[ -n "$BRANCH" ] || { echo "HEAD destacado: sem a branch do workflow, o on-finish não roda" >&2; exit 1; }
 node "$CLAUDE_PLUGIN_ROOT/scripts/progress-cli.mjs" on-finish --branch="$BRANCH" --project="$(git rev-parse --show-toplevel)"
 ```
 
@@ -207,7 +208,9 @@ node "$CLAUDE_PLUGIN_ROOT/scripts/progress-cli.mjs" on-finish --branch="$BRANCH"
 | `report-only` | informar "<n> Progressos pendentes — rode /devflow:devflow-progress sync" |
 | `sync` | invoke `devflow:tracker-sync` com `--branch=$BRANCH` |
 
-A autonomia é lida pela CLI do `.context/workflow/status.yaml`; o `--autonomy` só restringe, então não o passe para liberar.
+Um exit ≠ 0 do `on-finish` (inclusive HEAD destacado) **não bloqueia a finalização**: informe o erro ao usuário e siga para o Step 4 — os Progressos ficam pendentes, e o tracker nunca bloqueia o fluxo.
+
+A autonomia é lida pela CLI do estado do workflow (`prevc.json`, `stories.yaml` e `status.yaml` da worktree ou da árvore principal); o `--autonomy` só restringe, então não o passe para liberar.
 
 **`autoFinish: true` não cobre este passo e não é interrompido por ele.** A aprovação do tracker acontece aqui, antes de o Step 4 começar; o pipeline do autoFinish (bump, commit, push, merge) roda depois, sem pausa. Em `autonomy: autonomous` o `on-finish` só reporta.
 

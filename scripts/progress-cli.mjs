@@ -61,10 +61,18 @@ function readResult(a) {
   return parseJson(src === "-" ? readFileSync(0, "utf-8") : readFileSync(src, "utf-8"), "result");
 }
 const opt = (v) => (v === undefined || v === true ? undefined : String(v));
+// --branch explicitamente vazio (--branch=) é erro de uso, não "sem filtro": opt() trata os
+// dois casos do mesmo jeito, e um filtro vazio silenciosamente inclui todas as branches — achado
+// I3 (rodada 1): HEAD destacado faz `git branch --show-current` sair vazio, e o valor ia direto
+// para --branch= sem ninguém perceber. Sem a flag (undefined) o comportamento não muda.
+function optBranch(a) {
+  if (a.branch === "") fail("--branch vazio (--branch=) não filtra nada silenciosamente — omita a flag para não filtrar por branch, ou informe o valor");
+  return opt(a.branch);
+}
 // Nua (--include-unreachable) ou com valor verdadeiro (=1, =true) liga; ausente ou valor
 // falso (=0, =false) não liga (achado 6 — antes só a forma nua funcionava).
 const flagOn = (v) => v === true || v === "1" || v === "true";
-const filters = (a) => ({ branch: opt(a.branch), includeUnreachable: flagOn(a["include-unreachable"]) });
+const filters = (a) => ({ branch: optBranch(a), includeUnreachable: flagOn(a["include-unreachable"]) });
 
 export const HANDLERS = {
   enrich: (ctx, a) => ({ ok: true, event: enrichCommit(ctx, { hash: a.hash, workflow: a.workflow, phase: a.phase, contract: a.contract, scale: a.scale }) }),
@@ -80,7 +88,7 @@ export const HANDLERS = {
   record: (ctx, a) => recordResult(syncCtx(ctx), need(a, "plan"), need(a, "op"), readResult(a)),
   "anchor-request": (ctx, a) => anchorRequest(syncCtx(ctx), need(a, "plan")),
   "push-request": (ctx, a) => pushRequest(syncCtx(ctx), need(a, "plan")),
-  "on-finish": (ctx, a) => onFinish(syncCtx(ctx), { autonomy: opt(a.autonomy), branch: opt(a.branch) }),
+  "on-finish": (ctx, a) => onFinish(syncCtx(ctx), { autonomy: opt(a.autonomy), branch: optBranch(a) }),
   // Roda também com o tracker desligado: é o caminho que DESLIGA o marcador.
   "timing-mark": (ctx) => {
     let on = false;

@@ -335,6 +335,7 @@ Depois do gate cumprido e **antes** de qualquer finalização da branch (merge o
 
 ```bash
 BRANCH=$(git branch --show-current)
+[ -n "$BRANCH" ] || { echo "HEAD destacado: sem a branch do workflow, o on-finish não roda" >&2; exit 1; }
 node "$CLAUDE_PLUGIN_ROOT/scripts/progress-cli.mjs" on-finish --branch="$BRANCH" --project="$(git rev-parse --show-toplevel)"
 ```
 
@@ -344,7 +345,9 @@ node "$CLAUDE_PLUGIN_ROOT/scripts/progress-cli.mjs" on-finish --branch="$BRANCH"
 | `report-only` | informar "<n> Progressos pendentes — rode /devflow:devflow-progress sync" |
 | `sync` | invoke `devflow:tracker-sync` com `--branch=$BRANCH` (a aprovação é da própria skill) |
 
-A autonomia é lida pela CLI do `.context/workflow/status.yaml`. Não passe `--autonomy` para liberar: o argumento só restringe.
+Um exit ≠ 0 do `on-finish` (inclusive HEAD destacado) **não bloqueia a finalização**: informe o erro ao usuário e siga — os Progressos ficam pendentes, e o tracker nunca bloqueia o fluxo.
+
+A autonomia é lida pela CLI do estado do workflow (`prevc.json`, `stories.yaml` e `status.yaml` da worktree ou da árvore principal). Não passe `--autonomy` para liberar: o argumento só restringe.
 
 ## Anti-Patterns
 

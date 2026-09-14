@@ -24,6 +24,8 @@ O JSON de cada operação nunca vai a arquivo intermediário no runtime: vai dir
 | `describe` | `node "$F" describe --remote="$R" \| node "$P" record --plan=<planId> --op=describe --result=- --project=<raiz>` |
 | `resolve` | `node "$F" resolve --remote="$R" --branch=<branch> \| node "$P" record --plan=<planId> --op=resolve --result=- --project=<raiz>` |
 
+Exceção: na impressão digital da `/devflow config` §4.8 (fora do protocolo de sync, sem `planId` e com o tracker ainda desligado), roda só `node "$F" describe --remote="$R"`, com o `R` absoluto já definido acima — sem o `| record`, que exigiria `tracker.enabled: true` e um plano que ainda não existe.
+
 `create_anchor` — o título (`humanTitle` do subject do primeiro commit) pode ser de terceiros: monte-o SEMPRE por heredoc com delimitador entre aspas simples, nunca colado direto entre aspas duplas (aspas duplas deixam bash expandir `$(…)` e crases dentro do valor):
 
 ```bash

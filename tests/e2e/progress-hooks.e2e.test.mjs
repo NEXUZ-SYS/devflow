@@ -7,6 +7,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { appendEvent } from "../../scripts/lib/progress-ledger.mjs";
+import { withoutInheritedGitEnv } from "../helpers/git-env.mjs";
 
 const REPO = resolve(import.meta.dirname, "../..");
 const POST = join(REPO, "hooks/post-tool-use");
@@ -14,7 +15,7 @@ const START = join(REPO, "hooks/session-start");
 const CLI = join(REPO, "scripts/progress-cli.mjs");
 const HOME = mkdtempSync(join(tmpdir(), "e2e-ph-home-"));
 const ENV = {
-  ...process.env, HOME, GIT_CONFIG_GLOBAL: join(HOME, ".gitconfig"), GIT_CONFIG_SYSTEM: "/dev/null",
+  ...withoutInheritedGitEnv(), HOME, GIT_CONFIG_GLOBAL: join(HOME, ".gitconfig"), GIT_CONFIG_SYSTEM: "/dev/null",
   GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
 };
 delete ENV.CLAUDE_PLUGIN_ROOT;

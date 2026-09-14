@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 // formato de idempotencyKey num helper à parte (refOfCommitKey, comentário incoerente
 // com o próprio código — o comentário dizia "sem reimplementar" e reimplementava).
 import { idempotencyKey } from "../../scripts/lib/progress-ledger.mjs";
+import { withoutInheritedGitEnv } from "../helpers/git-env.mjs";
 
 const REPO = resolve(import.meta.dirname, "../..");
 const CLI = join(REPO, "scripts/progress-cli.mjs");
@@ -35,21 +36,14 @@ const HOME = mkTmp("e2e-pc-home-");
 // m6: hooks do git e o ambiente herdado podem trazer GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE/
 // pathspecs mágicos/GIT_CONFIG_*/GIT_TEMPLATE_DIR/datas de autor-commiter fixas — qualquer
 // um muda silenciosamente para qual repositório ou índice a chamada aponta, ou fixa um
-// carimbo de tempo que os testes de amend/rewritten dependem de ver avançar. Correção —
-// rodada 2 (achado 6): o conjunto abaixo é MAIOR que o STRIP_EXACT de
-// scripts/lib/progress-git.mjs (que limpa toda chamada real ao git) — ali GIT_TEMPLATE_DIR
-// e as datas de autor/commiter não entram, porque aquele código nunca faz commit, só lê.
+// carimbo de tempo que os testes de amend/rewritten dependem de ver avançar. A lista de
+// variáveis removidas mora em tests/helpers/git-env.mjs (achado I4, task 16 rodada 1 — antes
+// duplicada aqui e em vários outros arquivos de teste; ver o comentário lá para o detalhe).
 const ENV = {
-  ...process.env, HOME, GIT_CONFIG_GLOBAL: join(HOME, ".gitconfig"), GIT_CONFIG_SYSTEM: "/dev/null",
+  ...withoutInheritedGitEnv(), HOME, GIT_CONFIG_GLOBAL: join(HOME, ".gitconfig"), GIT_CONFIG_SYSTEM: "/dev/null",
   GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
 };
 delete ENV.CLAUDE_PLUGIN_ROOT;
-for (const k of [
-  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
-  "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_TEMPLATE_DIR",
-  "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
-  "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE",
-]) delete ENV[k];
 
 const ON = "tracker:\n  enabled: true\n  adapter: fake\n  mcpServer: fake-mcp\n  expect:\n    database: fake-db\n";
 

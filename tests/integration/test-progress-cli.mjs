@@ -7,12 +7,13 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync, symlinkSync } from "
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { appendEvent, readEvents } from "../../scripts/lib/progress-ledger.mjs";
+import { withoutInheritedGitEnv } from "../helpers/git-env.mjs";
 
 const REPO = resolve(import.meta.dirname, "../..");
 const CLI = join(REPO, "scripts/progress-cli.mjs");
 const HOME = mkdtempSync(join(tmpdir(), "pc-home-"));
 const ENV = {
-  ...process.env, HOME, GIT_CONFIG_GLOBAL: join(HOME, ".gitconfig"), GIT_CONFIG_SYSTEM: "/dev/null",
+  ...withoutInheritedGitEnv(), HOME, GIT_CONFIG_GLOBAL: join(HOME, ".gitconfig"), GIT_CONFIG_SYSTEM: "/dev/null",
   GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
 };
 const ON = "tracker:\n  enabled: true\n  adapter: fake\n  mcpServer: fake-mcp\n  expect:\n    database: fake-db\n";
@@ -154,6 +155,21 @@ describe("progress-cli local", () => {
     assert.equal(r.status, 0);
     assert.deepEqual(JSON.parse(r.stdout).servers, [{ name: "MCP_interno", valid: true }, { name: "odoo interno", valid: false }]);
     assert.doesNotMatch(r.stdout, /segredo|token|https/);
+  });
+
+  // Achado I3 (rodada 1): HEAD destacado faz `git branch --show-current` sair vazio; opt("")
+  // tratava --branch= vazio igual a "sem filtro", incluindo outras branches no lote sem aviso.
+  it("--branch vazio (--branch=) é recusado em sync-plan e on-finish; sem a flag segue sem filtro", () => {
+    const d = repo();
+    commitObserved(d, "a.txt", "feat: a");
+    const r1 = cli(d, "sync-plan", "--branch=");
+    assert.notEqual(r1.status, 0, "sync-plan --branch= deveria falhar");
+    assert.match(r1.stderr, /--branch/);
+    const r2 = cli(d, "on-finish", "--branch=");
+    assert.notEqual(r2.status, 0, "on-finish --branch= deveria falhar");
+    assert.match(r2.stderr, /--branch/);
+    const r3 = cli(d, "sync-plan");
+    assert.equal(r3.status, 0, r3.stderr);
   });
 });
 

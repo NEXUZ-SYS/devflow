@@ -9,6 +9,7 @@ import { join, resolve, relative } from "node:path";
 import { contextPaths } from "../../scripts/lib/context-paths.mjs";
 import { appendEvent } from "../../scripts/lib/progress-ledger.mjs";
 import { progressRoot } from "../../scripts/lib/progress-git.mjs";
+import { withoutInheritedGitEnv } from "../helpers/git-env.mjs";
 
 const REPO = resolve(import.meta.dirname, "../..");
 const HOOK = join(REPO, "hooks/tracker-write-gate");
@@ -16,7 +17,7 @@ const LIB = join(REPO, "hooks/progress-lib.sh");
 const CLI = join(REPO, "scripts/progress-cli.mjs");
 const HOME = mkdtempSync(join(tmpdir(), "e2e-tg-home-"));
 const ENV = {
-  ...process.env, HOME, GIT_CONFIG_GLOBAL: join(HOME, ".gitconfig"), GIT_CONFIG_SYSTEM: "/dev/null",
+  ...withoutInheritedGitEnv(), HOME, GIT_CONFIG_GLOBAL: join(HOME, ".gitconfig"), GIT_CONFIG_SYSTEM: "/dev/null",
   GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
 };
 delete ENV.CLAUDE_PLUGIN_ROOT;

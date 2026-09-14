@@ -696,7 +696,7 @@ Liga o Progresso (ADR-015): todo commit vira um registro local e, sob aprovaçã
    node "$CLAUDE_PLUGIN_ROOT/scripts/progress-cli.mjs" mcp-servers --project="$(git rev-parse --show-toplevel)"
    ```
 3. Pergunte o adaptador (`odoo`, `fake` ou uma skill própria) e o servidor. **NUNCA escolha sozinho** quando houver mais de um candidato: dois servidores do mesmo tipo é o caso comum. Um servidor com `valid: false` não pode ser usado. Peça para renomear a entrada no `.mcp.json` para `[A-Za-z0-9_-]` (ex.: `odoo interno` → `odoo-interno`).
-4. Prepare o projeto antes da impressão digital, porque o adaptador lê o mapa do projeto. O diretório do Progresso é criado na **árvore principal**, também quando o preparo roda de uma worktree. Troque `<adapter>` pelo adaptador escolhido:
+4. Prepare o projeto antes da impressão digital: o diretório do Progresso (`.context/runtime/progress`) precisa existir antes de qualquer chamada ao adaptador, e o mapa do projeto (usado pelo contrato completo, validado só no primeiro sync — passo 5) já fica versionado no lugar certo desde já. O diretório do Progresso é criado na **árvore principal**, também quando o preparo roda de uma worktree. Troque `<adapter>` pelo adaptador escolhido:
    <!-- tracker-prepare -->
    ```bash
    ROOT="$(git rev-parse --show-toplevel)"
@@ -725,7 +725,7 @@ Liga o Progresso (ADR-015): todo commit vira um registro local e, sob aprovaçã
    if [ -f "$MAP" ] && [ ! -f "$ROOT/.context/tracker/<adapter>.map.yaml" ]; then cp "$MAP" "$ROOT/.context/tracker/"; fi
    ```
    O mapa é copiado só se ainda não existir (ADR-012). Campos, constantes e ferramentas liberadas no gate (`gate.allowTools`) específicos do projeto vão nele, e ele é versionado.
-5. Impressão digital: invoque a skill adaptadora (`devflow:tracker-<adapter>`) na operação `describe`. Mostre o banco e o usuário da sessão dentro de `<UNTRUSTED_TRACKER_DATA>` e pergunte "É este o tracker certo?". Só com "sim" o banco vira `expect.database`.
+5. Impressão digital: invoque a skill adaptadora (`devflow:tracker-<adapter>`) **só** na operação `describe` — sem gravar o resultado no protocolo de sync: o tracker ainda não está ligado neste ponto (gravar exige `tracker.enabled: true`, definido só no passo 7, e um `planId` de um `sync-plan` que ainda não rodou; tentar aqui falha nos dois). Mostre `database` e o usuário da sessão que a `describe` devolveu, dentro de `<UNTRUSTED_TRACKER_DATA>`, e pergunte "É este o tracker certo?". Só com "sim" o banco vira `expect.database`. O charset do banco é validado pelo parser (`readTracker`) ao gravar o bloco no passo 7; o contrato completo do mapa (campos obrigatórios) só é validado no primeiro sync, no Passo 2 da `devflow:tracker-sync`.
 6. Pergunte o cronômetro em separado (ADR-005): `timing.enabled: true` só com "sim" explícito.
 7. Grave o bloco com `mergeSection(yaml, "tracker", <bloco>)`, o mesmo mecanismo do §4.7:
    ```yaml
@@ -785,9 +785,12 @@ SECTIONS=$(node "$CLAUDE_PLUGIN_ROOT/scripts/lib/devflow-yaml-merge.mjs" top-lev
 { [ -f .git/hooks/post-merge ] && grep -q mempalace .git/hooks/post-merge 2>/dev/null && echo "automine-hook: sim"; } || echo "automine-hook: nao"
 
 # docs-mcp-server e mempalace MCP → reusar as detecções de §2.4 (HAS_DOCS_MCP) e P6 (HAS_MEMPALACE)
+
+# Rastreabilidade (tracker) → já sai em SECTIONS (chave "tracker", se o bloco existir);
+# leia adapter/mcpServer/enabled do próprio bloco tracker: para montar o valor exibido
 ```
 
-Imprimir um painel cobrindo as 9 áreas (✅/⬚), por exemplo:
+Imprimir um painel cobrindo as 10 áreas (✅/⬚), por exemplo:
 
 ```
 Estado atual de .context/.devflow.yaml:
@@ -798,6 +801,7 @@ Estado atual de .context/.devflow.yaml:
   ✅ MemPalace ............. ativado (global, 1000)  · hook auto-mine: ⬚ não instalado
   ✅ docs-mcp-server ....... ativado (.mcp.json)
   ✅ Doc-grounding ......... docs-only
+  ⬚ Rastreabilidade ....... não configurado (tracker)
   ⬚ Rotinas de manutenção . não configurado
 ```
 
@@ -818,12 +822,12 @@ AskUserQuestion:
 ```
 
 - **Manter como está** → encerrar.
-- **Reconfigurar tudo** → rodar a entrevista completa (Steps 2→4.6) e regenerar o arquivo normalmente.
+- **Reconfigurar tudo** → rodar a entrevista completa (Steps 2→4.8) e regenerar o arquivo normalmente.
 - **Patch incremental** → seguir 5.3.
 
 #### 5.3 Patch incremental
 
-> ⚠️ **Runtime cap:** no Claude Code o `AskUserQuestion` aceita **no máximo 4 opções por pergunta**. As 5 áreas são apresentadas como **um único call com duas perguntas** (3+2). A **união** das seleções das duas perguntas é o conjunto de áreas a configurar.
+> ⚠️ **Runtime cap:** no Claude Code o `AskUserQuestion` aceita **no máximo 4 opções por pergunta**. As 6 áreas são apresentadas como **um único call com duas perguntas** (3+3). A **união** das seleções das duas perguntas é o conjunto de áreas a configurar.
 
 ```
 AskUserQuestion (1 call, 2 perguntas):
@@ -846,6 +850,8 @@ AskUserQuestion (1 call, 2 perguntas):
           description: "Sourcing obrigatório de fatos de stack via MCP (§2.5 — depende do docs-mcp-server)"
         - label: "Rotinas de manutenção"
           description: "Semear .context/routines.json com o health-check periódico (§4.6)"
+        - label: "Rastreabilidade (tracker)"
+          description: "Ligar, reconfigurar ou desligar o Progresso — commits viram registros, sob aprovação (§4.8)"
 ```
 
 **Pré-marcar (multiSelect default) apenas as áreas ausentes** do painel 5.1 (em ambas as perguntas) — assim o default já é "só o que falta", mas o usuário pode marcar uma área já configurada para alterá-la. Trate a **união** das duas respostas como a lista final de unidades a aplicar.
@@ -859,6 +865,7 @@ Para **cada** unidade selecionada, rodar **somente** o(s) bloco(s) de pergunta c
 | docs-mcp-server | §2.4 / P9 | editar `.mcp.json` (merge em `mcpServers`) |
 | Doc-grounding | §2.5 / P10 | `mergeSection(yaml, "grounding", <bloco grounding:>)` |
 | Rotinas de manutenção | §4.6 | acrescentar as routines ausentes, preservando as existentes |
+| Rastreabilidade (tracker) | §4.8 completa (servidor explícito, preparo, impressão digital, bloco `tracker:`, hooks) | roda a §4.8 inteira — liga, reconfigura ou desliga (passo 9) conforme a resposta do usuário |
 
 Ao final, reimprimir o painel 5.1 atualizado para confirmar o que mudou.
 
