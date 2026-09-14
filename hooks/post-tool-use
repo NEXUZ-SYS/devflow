@@ -402,8 +402,12 @@ fi
 P_CWD="${CWD:-}"
 [ -n "$P_CWD" ] || P_CWD=$(devflow_payload_cwd "$INPUT") || P_CWD="$PWD"
 if P_DIR=$(devflow_progress_dir "$P_CWD"); then
+  # Runtime vindo de clone não é confiável (ADR-014): se algo sob o diretório do
+  # Progresso está rastreado no git (ou o git falha ao checar), recusa o carimbo —
+  # mesma regra que trackedRuntime aplica na CLI (progress-git.mjs).
   if [ -f "$P_DIR/timing.on" ] && [ ! -h "$P_DIR/timing.jsonl" ] \
-     && [ "${DEVFLOW_PROGRESS_TIMING:-}" != "0" ] && [ "${DEVFLOW_INSTINCT_PROFILE:-}" != "off" ]; then
+     && [ "${DEVFLOW_PROGRESS_TIMING:-}" != "0" ] && [ "${DEVFLOW_INSTINCT_PROFILE:-}" != "off" ] \
+     && P_TRACKED=$(git -C "$P_DIR" ls-files -- . 2>/dev/null) && [ -z "$P_TRACKED" ]; then
     P_BRANCH=$(git -C "$P_CWD" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)
     case "$P_BRANCH" in ''|-*|*[!A-Za-z0-9._/+-]*) P_BRANCH=HEAD ;; esac
     printf '{"t":%s,"branch":"%s"}\n' "${EPOCHSECONDS:-$(date +%s)}" "$P_BRANCH" 2>/dev/null >> "$P_DIR/timing.jsonl" || true

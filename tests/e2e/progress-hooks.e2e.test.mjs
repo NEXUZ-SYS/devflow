@@ -153,4 +153,19 @@ describe("post-tool-use", () => {
     assert.equal(post(off, { tool_name: "Bash", tool_input: { command: "git commit -m x" } }).status, 0);
     assert.ok(!existsSync(join(off, ".context/runtime/progress")));
   });
+
+  it("clone com o diretório do Progresso versionado (ADR-014): nenhum carimbo, clone permanece limpo", () => {
+    const origin = project("git:\n  strategy: branch-flow\n");
+    writeFileSync(P(origin, "timing.on"), "");
+    const before = '{"t":1,"branch":"main"}\n';
+    writeFileSync(P(origin, "timing.jsonl"), before);
+    g(origin, "add", "-f", "--", ".context/runtime/progress/timing.on", ".context/runtime/progress/timing.jsonl");
+    g(origin, "commit", "-q", "-m", "chore: runtime versionado (fixture do bug)");
+    const clone = join(mkdtempSync(join(tmpdir(), "e2e-ph-clone-")), "clone");
+    execFileSync("git", ["clone", "-q", origin, clone], { env: ENV });
+    const r = post(clone, { tool_name: "Bash", tool_input: { command: "ls" } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(P(clone, "timing.jsonl"), "utf8"), before);
+    assert.equal(g(clone, "status", "--porcelain"), "");
+  });
 });
