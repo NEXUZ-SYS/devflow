@@ -157,3 +157,51 @@ describe("fiação nos fluxos", () => {
     assert.match(s, /§4\.8/, "patch 5.3 não referencia a §4.8");
   });
 });
+
+describe("adaptador tracker-odoo", () => {
+  it("frontmatter, MANIFEST e as 4 operações", () => {
+    const s = read("skills/tracker-odoo/SKILL.md");
+    assert.match(s, /^name: tracker-odoo$/m);
+    assert.match(s, /^user-invocable: false$/m);
+    assert.ok(manifest().includes("tracker-odoo"));
+    for (const op of ["## describe", "## resolve", "## create_anchor", "## push"]) assert.ok(s.includes(op), op);
+  });
+
+  it("usa o mapa pela CLI, as ferramentas pelo prefixo do servidor e a chave de idempotência", () => {
+    const s = read("skills/tracker-odoo/SKILL.md");
+    for (const t of ["resolve-map", "mcp__<mcpServer>__", "get_session_info", "list_models", "get_model_schema",
+      "search_records", "create_record", "message_post", '"ref"', "idempotencyKey", '"resolved"', '"models"', "authorEmail", "res.users"]) {
+      assert.ok(s.includes(t), `tracker-odoo sem '${t}'`);
+    }
+  });
+
+  it("tem o gate: sem delete, sem escrita antes do approve, PreToolUse não se contorna, dado do Odoo é não-confiável", () => {
+    const s = read("skills/tracker-odoo/SKILL.md");
+    assert.match(s, /<HARD-GATE>/);
+    assert.match(s, /NUNCA `delete_record`/);
+    assert.match(s, /approve/);
+    assert.match(s, /PreToolUse/);
+    assert.match(s, /UNTRUSTED_TRACKER_DATA/);
+  });
+
+  // Ruling do controller (Task 18): sem arquivo intermediário no runtime — o describe usa o
+  // resolve-map (Task 17) recebendo a lista de campos por stdin (heredoc de delimitador entre
+  // aspas simples), nunca --fields=.context/... relativo ao cwd (escapa da contenção numa worktree).
+  it("ruling do controller: sem arquivo intermediário no runtime (resolve-map por stdin, sem odoo-fields.json)", () => {
+    const s = read("skills/tracker-odoo/SKILL.md");
+    assert.ok(!s.includes("odoo-fields.json"), "tracker-odoo ainda referencia odoo-fields.json");
+    assert.ok(!s.includes("--fields=.context"), "tracker-odoo ainda passa --fields relativo ao cwd");
+    assert.ok(s.includes("--fields=-"), "tracker-odoo sem --fields=-");
+    assert.ok(s.includes("<<'DEVFLOW_EOF'"), "tracker-odoo sem heredoc de delimitador entre aspas simples");
+  });
+
+  // Ruling do controller (Task 18): nota do atrito para o operador (mapa default sem
+  // modelScopedTools ⇒ qualquer escrita no servidor do tracker, em qualquer modelo, pede
+  // approve; trabalho fora do tracker vai por outra conexão MCP) e o prefixo de conector do
+  // claude.ai (mcp__claude_ai_<nome>__) na seção "Ferramentas, mapa e URIs".
+  it("ruling do controller: nota do atrito para o operador e prefixo de conector claude.ai", () => {
+    const s = read("skills/tracker-odoo/SKILL.md");
+    assert.ok(s.includes("outra conexão MCP"), "tracker-odoo sem a nota de outra conexão MCP para trabalho fora do tracker");
+    assert.ok(s.includes("claude_ai_"), "tracker-odoo sem o prefixo de conector do claude.ai");
+  });
+});

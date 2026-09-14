@@ -51,5 +51,6 @@ stack-filter
 standards-builder
 test-generation
 tracker-fake
+tracker-odoo
 tracker-sync
 using-devflow
