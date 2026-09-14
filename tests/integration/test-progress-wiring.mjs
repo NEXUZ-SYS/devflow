@@ -7,6 +7,11 @@ import { join, resolve } from "node:path";
 const REPO = resolve(import.meta.dirname, "../..");
 const read = (p) => readFileSync(join(REPO, p), "utf-8");
 const manifest = () => read("skills/MANIFEST.txt").split("\n").map((l) => l.trim());
+const between = (src, a, b) => {
+  const i = src.indexOf(a);
+  const j = src.indexOf(b, i + 1);
+  return i >= 0 && j > i ? src.slice(i, j) : "";
+};
 
 describe("skills e comando do Progresso", () => {
   for (const s of ["progress-ops", "tracker-sync", "tracker-fake"]) {
@@ -95,12 +100,6 @@ describe("skills e comando do Progresso", () => {
 });
 
 describe("fiação nos fluxos", () => {
-  const between = (src, a, b) => {
-    const i = src.indexOf(a);
-    const j = src.indexOf(b, i + 1);
-    return i >= 0 && j > i ? src.slice(i, j) : "";
-  };
-
   it("config §4.8: servidor explícito, preparo ANTES do describe, hooks com as saídas 1 e 3", () => {
     const s = between(read("skills/config/SKILL.md"), "### 4.8", "### 5. Se `.context/.devflow.yaml` já existe");
     assert.ok(s, "a §4.8 precisa existir antes da §5");
@@ -203,5 +202,48 @@ describe("adaptador tracker-odoo", () => {
     const s = read("skills/tracker-odoo/SKILL.md");
     assert.ok(s.includes("outra conexão MCP"), "tracker-odoo sem a nota de outra conexão MCP para trabalho fora do tracker");
     assert.ok(s.includes("claude_ai_"), "tracker-odoo sem o prefixo de conector do claude.ai");
+  });
+
+  // Rodada de correção 1 — I4: o HARD-GATE vira allowlist de escrita (a permissão mecânica
+  // libera TODAS as ferramentas do servidor por 15 min; a denylist antiga só barrava delete).
+  it("rodada 1 (I4): HARD-GATE é allowlist — create_record só em project.task/account.analytic.line, message_post com mail.mt_note, update_record proibido, delete_record proibido", () => {
+    const s = read("skills/tracker-odoo/SKILL.md");
+    const gate = between(s, "<HARD-GATE>", "</HARD-GATE>");
+    assert.ok(gate, "HARD-GATE não encontrado");
+    for (const t of ["mail.mt_note", "project.task", "account.analytic.line"]) {
+      assert.ok(gate.includes(t), `HARD-GATE sem '${t}'`);
+    }
+    assert.match(gate, /update_record/, "HARD-GATE sem menção a update_record");
+    assert.match(gate, /NUNCA `delete_record`/, "HARD-GATE sem a proibição de delete_record");
+  });
+
+  // Rodada de correção 1 — I5: sem criação de sprint; o usuário só escolhe entre as existentes.
+  it("rodada 1 (I5): sem criação de project.sprint", () => {
+    const s = read("skills/tracker-odoo/SKILL.md");
+    assert.doesNotMatch(s, /create_record[^\n]*project\.sprint/, "ainda cria project.sprint");
+  });
+
+  // Rodada de correção 1 — I2/I1: create_anchor idempotente com o mapa default (resolveFirst)
+  // e os casos vazios explícitos do contrato (sprint: null, path: []).
+  it("rodada 1 (I1/I2): resolveFirst e casos vazios explícitos do contrato (sprint null, path vazio)", () => {
+    const s = read("skills/tracker-odoo/SKILL.md");
+    assert.ok(s.includes("resolveFirst"), "sem resolveFirst");
+    assert.ok(s.includes('"sprint": null'), 'sem "sprint": null explícito');
+    assert.ok(s.includes('"path": []'), 'sem "path": [] explícito');
+  });
+
+  // Rodada de correção 1 — m3 promovido: o delimitador do heredoc do resolve-map precisa
+  // ficar em coluna 0 (indentado, o heredoc nunca fecha e o resto do arquivo vira corpo dele).
+  it("rodada 1 (m3): delimitador DEVFLOW_EOF do resolve-map em coluna 0", () => {
+    const s = read("skills/tracker-odoo/SKILL.md");
+    assert.match(s, /^DEVFLOW_EOF$/m, "delimitador DEVFLOW_EOF não está em coluna 0");
+  });
+
+  // Rodada de correção 1 — I3: nome de campo sai do mapa resolvido (fields./resolved. do
+  // resolve-map, progress. do mapa), nunca fixo no texto da skill.
+  it("rodada 1 (I3): nomes de campo vêm do mapa resolvido (fields./progress.), nunca fixos", () => {
+    const s = read("skills/tracker-odoo/SKILL.md");
+    assert.ok(s.includes("progress."), "sem referência a progress. (mapa)");
+    assert.ok(s.includes("fields."), "sem referência a fields. (resolvido pelo resolve-map)");
   });
 });
