@@ -14,29 +14,15 @@
 //   today,                     // YYYY-MM-DD (for future date-aware checks)
 // }
 
-import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, existsSync, readdirSync, lstatSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { loadPermissions, detectLegacySchema } from "./permissions-evaluator.mjs";
 import { resolveReadPaths, contextPaths } from "./context-paths.mjs";
-import { readVerifyFromPath, readBlockField } from "./devflow-config.mjs";
+import { readVerifyFromPath, readBlockField, readTracker } from "./devflow-config.mjs";
+import { readMcp } from "./mcp-config.mjs";
+import { loadMap } from "./tracker-map.mjs";
 import { readPluginEnv, isInstalled, highestInstalled, highestInstalledEntry } from "./plugin-env.mjs";
 import { parseVersion } from "./version-guard.mjs";
-
-function readMcp(cwd) {
-  const path = join(cwd, ".mcp.json");
-  if (!existsSync(path)) return { present: false };
-  let raw;
-  try {
-    raw = readFileSync(path, "utf-8");
-  } catch {
-    return { present: false };
-  }
-  try {
-    return { present: true, json: JSON.parse(raw), raw };
-  } catch (e) {
-    return { present: true, parseError: e.message, raw };
-  }
-}
 
 // ── Checks ──────────────────────────────────────────────────────────
 
@@ -177,6 +163,40 @@ const devflowConfig = {
   },
 };
 
+// Onde está (ou deveria estar) um git hook do DevFlow. Política D12: só .git/hooks da
+// árvore principal; com core.hooksPath o operador cola o trecho no gerenciador.
+// Sem ctx.exec (rotinas com stub) → comportamento antigo: <cwd>/.git.
+function gitFacts(ctx) {
+  const facts = { common: join(ctx.cwd, ".git"), hooksPath: null, gitVersion: null };
+  if (typeof ctx.exec !== "function") return facts;
+  try {
+    const c = ctx.exec("git", ["-C", ctx.cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    if (c && c.status === 0 && String(c.stdout || "").trim()) facts.common = String(c.stdout).trim();
+    // --type=path expande ~ (sem ele, "~/hooks" viria cru e geraria WARN falso).
+    const h = ctx.exec("git", ["-C", ctx.cwd, "config", "--type=path", "--get", "core.hooksPath"]);
+    if (h && h.status === 0 && String(h.stdout || "").trim()) facts.hooksPath = String(h.stdout).trim();
+    const v = ctx.exec("git", ["--version"]);
+    const m = v && v.status === 0 ? /(\d+)\.(\d+)/.exec(String(v.stdout || "")) : null;
+    if (m) facts.gitVersion = [Number(m[1]), Number(m[2])];
+  } catch { /* fica o default */ }
+  return facts;
+}
+
+// installed: hook direto em .git/hooks (sem core.hooksPath), ou trecho encadeado com a cópia estável.
+function hookState(ctx, facts, hook, marker) {
+  const read = (p) => { try { return readFileSync(p, "utf-8"); } catch { return ""; } };
+  const chainRef = `devflow-hooks/${hook}`;
+  const direct = read(join(facts.common, "hooks", hook));
+  if (!facts.hooksPath && direct.includes(marker) && !direct.includes(chainRef)) return "installed";
+  const places = [join(ctx.cwd, ".husky", hook),
+    ...["lefthook.yml", "lefthook.yaml", "lefthook.toml", "lefthook.json", ".lefthook.yml", ".lefthook.yaml", ".lefthook.toml",
+      ".lefthook.json", "lefthook-local.yml", ".config/lefthook.yml", ".config/lefthook.yaml"].map((f) => join(ctx.cwd, f))];
+  if (facts.hooksPath) places.push(isAbsolute(facts.hooksPath) ? join(facts.hooksPath, hook) : join(ctx.cwd, facts.hooksPath, hook));
+  else places.push(join(facts.common, "hooks", hook));
+  if (!places.some((p) => read(p).includes(chainRef))) return "absent";
+  return read(join(facts.common, "devflow-hooks", hook)).includes(marker) ? "installed" : "chained-without-copy";
+}
+
 const gitHooks = {
   id: "git-hooks",
   title: "Git hooks DevFlow instalados conforme configuração",
@@ -188,7 +208,7 @@ const gitHooks = {
     let raw = "";
     try { raw = readFileSync(yaml, "utf-8"); } catch { /* ignore */ }
     const autoMineOn = /autoMine:\s*post-merge/.test(raw);
-    if (autoMineOn && !existsSync(join(ctx.cwd, ".git", "hooks", "post-merge"))) {
+    if (autoMineOn && hookState(ctx, gitFacts(ctx), "post-merge", "devflow:mempalace-automine") !== "installed") {
       return {
         status: "WARN",
         diagnosis: "mempalace.autoMine: post-merge está setado, mas o hook post-merge não está instalado (auto-mine inativo).",
@@ -236,6 +256,108 @@ const groundingMcp = {
       };
     }
     return { status: "OK", diagnosis: `Doc-grounding ativo (mode: ${mode}); docsMcpServer '${server}' presente no .mcp.json.`, repair: "" };
+  },
+};
+
+// tracker: lido pelo parser único (ADR-011). Bloco inválido é FAIL: o sync falharia fechado.
+function readTrackerCfg(cwd) {
+  const path = join(cwd, ".context", ".devflow.yaml");
+  if (!existsSync(path)) return { cfg: null };
+  try { return { cfg: readTracker(readFileSync(path, "utf-8")) }; }
+  catch (e) { return { cfg: null, error: e.message }; }
+}
+
+const PROGRESS_MARKER = "devflow:progress-hook";
+const LEDGER_WARN_BYTES = 12 * 1024 * 1024;
+
+const trackerMcp = {
+  id: "tracker-mcp",
+  title: "Tracker externo: servidor MCP, impressão digital e mapa",
+  severity: "warn",
+  destructive: false,
+  run(ctx) {
+    const { cfg, error } = readTrackerCfg(ctx.cwd);
+    if (error) return { status: "FAIL", diagnosis: `tracker: inválido no .devflow.yaml — ${error}`, repair: "Corrija o bloco tracker: (/devflow config §4.8)." };
+    if (!cfg || !cfg.enabled) return { status: "OK", diagnosis: "Tracker desligado (tracker.enabled ausente ou false).", repair: "" };
+    const mcp = readMcp(ctx.cwd);
+    const servers = (mcp.present && !mcp.parseError && mcp.json && mcp.json.mcpServers) ? mcp.json.mcpServers : {};
+    if (!Object.prototype.hasOwnProperty.call(servers, cfg.mcpServer)) {
+      // Ruling do controller (Task 13): tracker.mcpServer não bater com o .mcp.json não
+      // significa necessariamente "servidor ausente" — conectores do claude.ai
+      // (mcp__claude_ai_<nome>__) e de servidores de plugin (mcp__plugin_<plugin>_<servidor>__)
+      // nunca aparecem no .mcp.json e são invisíveis ao doctor. O gate de escrita só
+      // protege ferramentas com o prefixo exato mcp__<tracker.mcpServer>__: se o servidor
+      // real for um desses conectores, tracker.mcpServer precisa ser exatamente o trecho
+      // entre "mcp__" e o "__" final, senão o gate fica inerte (nenhuma escrita no tracker
+      // passa pela aprovação). Interpola só cfg.mcpServer (config local validada) — nunca
+      // algo vindo do .mcp.json ou do adaptador.
+      return {
+        status: "WARN",
+        diagnosis: `tracker ligado mas o mcpServer '${cfg.mcpServer}' não está no .mcp.json — o gate de escrita só protege ferramentas com o prefixo exato mcp__${cfg.mcpServer}__. Se o servidor real for um conector do claude.ai (mcp__claude_ai_<nome>__) ou de plugin (mcp__plugin_<plugin>_<servidor>__), invisível ao doctor, tracker.mcpServer precisa ser exatamente o trecho entre "mcp__" e o "__" final — caso contrário o gate fica inerte e a escrita no tracker não passa pela aprovação.`,
+        repair: `Ajuste tracker.mcpServer para esse trecho exato (entre "mcp__" e o "__" final do nome real da ferramenta) ou adicione o servidor ao .mcp.json (/devflow config §4.8).`,
+      };
+    }
+    if (!cfg.expect.database) {
+      return { status: "WARN", diagnosis: "tracker ligado sem tracker.expect.database — todo sync falha fechado até a impressão digital ser gravada.", repair: "Rode /devflow config §4.8 para confirmar o banco da sessão." };
+    }
+    const mapPath = join(contextPaths(ctx.cwd).tracker, `${cfg.adapter}.map.yaml`);
+    try { loadMap(readFileSync(mapPath, "utf-8")); }
+    catch {
+      return { status: "WARN", diagnosis: `mapa do tracker ausente ou inválido (.context/tracker/${cfg.adapter}.map.yaml) — o gate de escrita nega todas as ferramentas do servidor até ele existir.`, repair: "/devflow config §4.8 (copia o mapa default do adaptador)." };
+    }
+    return { status: "OK", diagnosis: `Tracker ligado; mcpServer '${cfg.mcpServer}' presente, impressão digital e mapa válidos.`, repair: "" };
+  },
+};
+
+const trackerHook = {
+  id: "tracker-hook",
+  title: "Tracker externo: git hooks e diretório do Progresso",
+  severity: "warn",
+  destructive: false,
+  run(ctx) {
+    const { cfg } = readTrackerCfg(ctx.cwd);
+    const facts = gitFacts(ctx);
+    const states = ["post-commit", "post-rewrite"].map((h) => [h, hookState(ctx, facts, h, PROGRESS_MARKER)]);
+    const on = Boolean(cfg && cfg.enabled);
+    if (!on) {
+      if (states.some(([, s]) => s !== "absent")) {
+        return { status: "WARN", diagnosis: "tracker desligado mas há hooks do Progresso instalados — o ledger segue sendo alimentado.", repair: `bash "$CLAUDE_PLUGIN_ROOT/scripts/uninstall-git-hook.sh" <repo> <post-commit|post-rewrite> ${PROGRESS_MARKER}` };
+      }
+      return { status: "OK", diagnosis: "Tracker desligado e sem hooks do Progresso.", repair: "" };
+    }
+    const v = facts.gitVersion;
+    if (v && (v[0] < 2 || (v[0] === 2 && v[1] < 31))) {
+      return { status: "WARN", diagnosis: `git ${v.join(".")} — o Progresso exige git ≥ 2.31 (rev-parse --path-format); shim e hooks ficam inertes.`, repair: "Atualize o git." };
+    }
+    if (!/[\\/]\.git$/.test(facts.common)) {
+      return { status: "WARN", diagnosis: "layout de repositório não suportado (bare + worktree, submódulo ou --separate-git-dir) — o Progresso fica inerte e o gate nega o servidor do tracker.", repair: "Ligue o tracker num clone comum (árvore principal com .git)." };
+    }
+    const missing = states.filter(([, s]) => s !== "installed").map(([h, s]) => (s === "chained-without-copy" ? `${h} (trecho colado sem a cópia estável)` : h));
+    if (missing.length) {
+      return {
+        status: "WARN",
+        diagnosis: `tracker ligado, mas faltam hooks do Progresso: ${missing.join(", ")} — commits não entram no ledger.`,
+        repair: facts.hooksPath
+          ? "core.hooksPath definido: rode o instalador (/devflow config §4.8) e cole o trecho que ele imprime no gerenciador de hooks."
+          : "/devflow config §4.8 (instala post-commit e post-rewrite).",
+      };
+    }
+    const mainRoot = dirname(facts.common);
+    const dir = contextPaths(mainRoot).progress;
+    if (!existsSync(dir)) {
+      return { status: "WARN", diagnosis: "tracker ligado, mas o diretório do Progresso não existe na árvore principal — o shim descarta os commits (ex.: depois de git clean -xdf).", repair: "/devflow config §4.8 (passo de preparação) recria o diretório." };
+    }
+    let size = 0;
+    try { size = lstatSync(join(dir, "ledger.jsonl")).size; } catch { size = 0; }
+    if (size >= LEDGER_WARN_BYTES) {
+      return { status: "WARN", diagnosis: `ledger do Progresso com ${Math.round(size / 1048576)} MiB — a 16 MiB o sync para; a rotação ainda é manual.`, repair: "Sincronize o que está pendente e arquive o ledger (ver ADR-015)." };
+    }
+    let tsize = 0;
+    try { tsize = lstatSync(join(dir, "timing.jsonl")).size; } catch { tsize = 0; }
+    if (tsize >= 8 * 1024 * 1024) {
+      return { status: "WARN", diagnosis: "timing.jsonl passou de 8 MiB — o cronômetro deixou de ser lido; o próximo approve trunca o arquivo.", repair: "Rode /devflow:devflow-progress sync (o approve poda e trunca)." };
+    }
+    return { status: "OK", diagnosis: "Hooks do Progresso instalados e diretório presente.", repair: "" };
   },
 };
 
@@ -599,7 +721,7 @@ const mempalaceEnv = {
   },
 };
 
-export const CHECKS = [mcpConfigValid, mcpConnectivity, mempalaceHealth, devflowConfig, gitHooks, groundingMcp, permissionsHealth, adrInjection, harnessSensors, pluginDeclaredInstalled, pluginScope, pluginMarketplaceKnown, pluginUpToDate, mempalaceEnv];
+export const CHECKS = [mcpConfigValid, mcpConnectivity, mempalaceHealth, devflowConfig, gitHooks, groundingMcp, trackerMcp, trackerHook, permissionsHealth, adrInjection, harnessSensors, pluginDeclaredInstalled, pluginScope, pluginMarketplaceKnown, pluginUpToDate, mempalaceEnv];
 
 export function getCheck(id) {
   return CHECKS.find(c => c.id === id);
