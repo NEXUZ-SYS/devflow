@@ -176,7 +176,7 @@ generated: "2026-09-11"
 status: filled
 progress: 6
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-13T00:34:53.738Z"
+lastUpdated: "2026-09-14T16:28:41.048Z"
 ---
 
 # Rastreabilidade de execução com tracker externo
@@ -220,7 +220,7 @@ lastUpdated: "2026-09-13T00:34:53.738Z"
 
 ## Execution History
 
-> Last updated: 2026-09-13T00:34:53.738Z | Progress: 6%
+> Last updated: 2026-09-14T16:28:41.048Z | Progress: 6%
 
 ### phase-1 [DONE]
 - Started: 2026-09-11T19:04:30.300Z
@@ -264,21 +264,6 @@ Entregue: shim post-commit/post-rewrite (saída zero em 4 shells, 2 processos gi
 
 Regressão do post-merge: 17/17 antes e depois. Unit 2384, integration 226.
 - [ ] Step 3: Tasks 8-12: CLI, protocolo de sync, gate PreToolUse, adaptador falso com e2e e hooks do plugin *(in progress)*
-  - Notes: Grupo "Tasks 8-12" em andamento. O status fica em "em andamento" de propósito: marcar como concluído dispara um commit automático sem pathspec, e o índice tem 22 renames do operador.
-
-- **Task 8 (CLI local):** concluída. Commits d4ac694 e c016b86.
-- **Task 9 (protocolo de sync):** concluída após 5 rodadas. Commits 75c721a, f7a0914, be06be9, 3cf7fc3, 8fade02 e c0c4e73.
-  - Entregas: evento `push_pending` e recorte do lote aberto pelo último fechamento.
-  - A redação de segredos foi redesenhada para reconhecer o token antes de decidir. Ela continua best-effort por denylist; a garantia é o portão humano D11.
-- **Task 10 (gate de escrita D11 no PreToolUse):** concluída após 4 rodadas. Commits c91883a, 0d7fadc, da606c0, 8318c14 e 477ec37.
-  - Fechados: $PWD fora dos candidatos, falha do node virando allow, executor genérico, bypass por symlink e falso negativo do pré-filtro.
-  - A rodada 2 passou a emitir `permissionDecision: allow`, que pula o prompt de permissão. A rodada 3 corrigiu: o gate nunca mais emite allow, e abster-se é stdout vazio.
-  - `allowTools` virou allowlist de leitura, com uma camada por segmento contra nomes compostos. Na ambiguidade, o parser do shell escolhe o lado seguro.
-  - Entrou um teste de propriedade com node falso, 2376 saídas enumeradas pelo revisor.
-- **Task 11 (adaptador falso, e2e do ciclo, ataque por clone):** concluída após 2 rodadas. Commits ba159c5, 251f12b e 9576b48.
-  - O e2e agora prova por mutação: idempotência do lado do plugin, propagação de progressHome e ausência de write-permit na recusa.
-  - O tracker-fake recusa symlink no --remote e no --items, grava via tmp+rename, valida a forma do estado e não ecoa conteúdo no stderr.
-  - O guard do finalize-pure passou a cobrir as 11 libs progress-*/tracker-*, com teste de trava.
-- **Task 12 (hooks do plugin):** a seguir, depois do checkpoint 2 com o operador.
-
-Sensores verdes em 9576b48: unit 2536, integration 282, e2e 67.
+  - Notes: Tasks 8–12 concluídas e revisadas (SDD). T8 CLI local: d4ac694+c016b86. T9 protocolo de sync: 75c721a..c0c4e73 (5 rodadas; redação best-effort declarada — decisão do operador no checkpoint 2). T10 gate D11 no PreToolUse: c91883a..477ec37 (4 rodadas; gate nunca emite allow). T11 adaptador falso + e2e do ciclo: ba159c5+251f12b+9576b48. T12 hooks do plugin (marcador, carimbo, enrich-auto): b8c400e+91101d9 (1 rodada: carimbo recusa runtime versionado por clone). Sensores lint/unit/integration/e2e verdes via runSensors a cada task.
+- [ ] Step 4: Tasks 13-16: doctor, registro de hashes, skills, comando e fiação (on-finish antes do merge) *(in progress)*
+  - Notes: Tasks 13–16 concluídas e revisadas (SDD). T13 doctor (tracker-mcp, tracker-hook, git-hooks D12): f31718b+6ab5b06 (ruling: WARN avisa gate inerte quando mcpServer ≠ prefixo real; rodada 1: contenção via progressDir e bloco inválido sem repair de desinstalar). T14 família assets/tracker no registro de hashes: a4bbf5b (known-hashes.json intocado). T15 skills progress-ops/tracker-sync/tracker-fake + comando devflow-progress: e451fdf+9ec96aa (texto exato + best-effort antes do approve; rodada 1: heredoc para texto de terceiros, resultados por stdin, R absoluto, nada enviável, moldura completa). T16 fiação config §4.8/init/V/C + mcp-servers: 2e29942+d7d0cf3 (contenção [ -h ] no preparo; rodada 1: impressão digital sem record, §5 alcança o tracker, --branch= vazio recusado, helper tira GIT_* herdado de 7 testes). Sensores verdes em d7d0cf3: unit 2561, integration 304, e2e 85. Pendência de CLI parked para a revisão final: approvePlan sem destino enviável e comando de abortar lote.
