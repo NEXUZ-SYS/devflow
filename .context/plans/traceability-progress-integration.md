@@ -176,7 +176,7 @@ generated: "2026-09-11"
 status: filled
 progress: 6
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-14T16:30:14.814Z"
+lastUpdated: "2026-09-14T20:42:42.712Z"
 ---
 
 # Rastreabilidade de execução com tracker externo
@@ -220,7 +220,7 @@ lastUpdated: "2026-09-14T16:30:14.814Z"
 
 ## Execution History
 
-> Last updated: 2026-09-14T16:30:14.814Z | Progress: 6%
+> Last updated: 2026-09-14T20:42:42.712Z | Progress: 6%
 
 ### phase-1 [DONE]
 - Started: 2026-09-11T19:04:30.300Z
@@ -285,3 +285,21 @@ Regressão do post-merge: 17/17 antes e depois. Unit 2384, integration 226.
 Sensores verdes em 91101d9: unit 2536, integration 282, e2e 79.
 - [ ] Step 4: Tasks 13-16: doctor, registro de hashes, skills, comando e fiação (on-finish antes do merge) *(in progress)*
   - Notes: Tasks 13–16 concluídas e revisadas (SDD). T13 doctor (tracker-mcp, tracker-hook, git-hooks D12): f31718b+6ab5b06 (ruling: WARN avisa gate inerte quando mcpServer ≠ prefixo real; rodada 1: contenção via progressDir e bloco inválido sem repair de desinstalar). T14 família assets/tracker no registro de hashes: a4bbf5b (known-hashes.json intocado). T15 skills progress-ops/tracker-sync/tracker-fake + comando devflow-progress: e451fdf+9ec96aa (texto exato + best-effort antes do approve; rodada 1: heredoc para texto de terceiros, resultados por stdin, R absoluto, nada enviável, moldura completa). T16 fiação config §4.8/init/V/C + mcp-servers: 2e29942+d7d0cf3 (contenção [ -h ] no preparo; rodada 1: impressão digital sem record, §5 alcança o tracker, --branch= vazio recusado, helper tira GIT_* herdado de 7 testes). Sensores verdes em d7d0cf3: unit 2561, integration 304, e2e 85. Pendência de CLI parked para a revisão final: approvePlan sem destino enviável e comando de abortar lote.
+- [ ] Step 5: Tasks 17-19: mapa do Odoo 17, skill tracker-odoo e spikes em cópia de teste (inclui o gate numa sessão real) *(in progress)*
+  - Notes: Tasks 17, 18 e 18b concluídas e revisadas (SDD); Task 19 (spikes na cópia de teste do Odoo 17) pendente, com os dados de conexão a pedir ao operador. O status fica em "em andamento" de propósito: marcar como concluído dispara um commit automático sem pathspec, e o índice tem 22 renames do operador.
+
+- **Task 17 (mapa default do Odoo 17 + resolve-map):** commit e5e1e9a, review aprovada.
+  - O comentário do gate foi reescrito coerente com o gate real, e um teste trava modelScopedTools vazio (decisão 2b do operador).
+  - O sensor unit falhou uma vez de forma intermitente e não reproduziu em 3 execuções (inclusive com CPU saturada). Levado à revisão final.
+- **Task 18 (skill tracker-odoo):** commits 5e1d344 e 7653d92, 1 rodada.
+  - resolve-map por stdin com mapa absoluto, nota do atrito para o operador e prefixo claude_ai_.
+  - Rodada 1: casos vazios do contrato, create_anchor idempotente com resolveFirst, nomes de campo vindos do mapa, HARD-GATE como allowlist (create_record só em tarefa/timesheet; message_post como mail.mt_note, sem partner_ids), sem criação de sprint, heredoc seguro e moldura nas escolhas.
+- **Task 18b (fechar e abortar lote na CLI; acrescentada no checkpoint 3):** commit e481623, review aprovada.
+  - approvePlan recusa lote sem destino enviável antes de gravar.
+  - O evento aborted fecha o lote por fonte única (BATCH_CLOSE).
+  - progress-cli abort --plan apaga a permissão.
+  - A tracker-sync oferece o abort depois de PARAR, com confirmação.
+
+Sensores verdes em e481623: unit 2572, integration 324, e2e 86.
+
+Para a revisão final: gate mecânico libera qualquer ferramenta durante a permissão, cópia de projeto com CRUD em modelScopedTools, clearPermit incondicional.

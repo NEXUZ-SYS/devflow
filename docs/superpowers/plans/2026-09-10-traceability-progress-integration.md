@@ -6764,14 +6764,14 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>" -- $F
 
 **Agent:** backend-specialist (revisão: security-auditor) · **Tests:** unit + integration · **blocked_by:** 9, 10, 15, 18 · **bloqueia:** 19
 
-**Files:** `scripts/lib/progress-ledger.mjs`, `scripts/lib/progress-sync.mjs`, `scripts/progress-cli.mjs`, `skills/tracker-sync/SKILL.md`, `skills/tracker-odoo/SKILL.md` e os testes da área (`tests/lib/progress-ledger.test.mjs`, `tests/integration/test-progress-sync-protocol.mjs`, `tests/integration/test-progress-cli.mjs`, `tests/integration/test-progress-wiring.mjs`).
+**Files:** `scripts/lib/progress-ledger.mjs`, `scripts/lib/progress-sync.mjs`, `scripts/progress-cli.mjs`, `skills/tracker-sync/SKILL.md` e os testes da área (`tests/lib/progress-ledger.test.mjs`, `tests/integration/test-progress-sync-protocol.mjs`, `tests/integration/test-progress-cli.mjs`, `tests/integration/test-progress-wiring.mjs`).
 
 **Escopo:**
 1. O `approvePlan` recusa, com mensagem fixa, um lote sem nenhuma branch enviável (`anchor` presente ou `willCreate: true`). A recusa acontece antes de gravar `time`, a permissão ou o `approved`.
 2. Um evento novo de abortar (`aborted`, com `planId`) entra no schema do ledger e fecha o lote em `planState` e em `lastClosedIndex`, como `synced`/`failed` já fazem.
 3. `abortPlan` e `progress-cli abort --plan=<planId>`: a operação exige um lote aberto com `approved`, grava o evento e apaga a permissão. Ela entra em `WRITES` e não exige autonomia supervised, porque só reduz privilégio. A mensagem de lote em aberto do `approvePlan` passa a apontar o `abort`.
 4. Depois do abort, o gate nega escrita, e `record describe` + `approve` do mesmo `planId` voltam a funcionar.
-5. As skills `tracker-sync` e `tracker-odoo`, depois de PARAR, fecham o lote com `abort` mediante confirmação do usuário. Antes, avisam que o próximo sync reconcilia pela idempotência o que o adaptador possa ter escrito.
+5. A skill `tracker-sync`, depois de PARAR, fecha o lote com `abort` mediante confirmação do usuário. Antes, avisa que o próximo sync reconcilia pela idempotência o que o adaptador possa ter escrito. A `tracker-odoo` fica intocada: ela não conduz o lote e só devolve o erro à `tracker-sync`.
 
 ### Task 19: Spikes manuais em cópia de teste do Odoo 17
 
