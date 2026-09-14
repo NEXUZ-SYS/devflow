@@ -39,6 +39,7 @@ prevc-flow
 prevc-planning
 prevc-review
 prevc-validation
+progress-ops
 project-init
 pr-review
 refactoring
@@ -49,4 +50,6 @@ skill-creation
 stack-filter
 standards-builder
 test-generation
+tracker-fake
+tracker-sync
 using-devflow
