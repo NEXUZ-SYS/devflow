@@ -11,6 +11,7 @@ import { fold, readEvents, statusOf } from "./lib/progress-ledger.mjs";
 import { progressRoot, setGitTimeout, trackedRuntime, worktreeRoot } from "./lib/progress-git.mjs";
 import { addEntry, enrichCommit, enrichFromWorkflow } from "./lib/progress-local.mjs";
 import { anchorRequest, approvePlan, buildPlan, onFinish, pushRequest, recordResult } from "./lib/progress-sync.mjs";
+import { setMarker, timingEnvAllows } from "./lib/progress-timing.mjs";
 
 class CliError extends Error {
   constructor(msg, code = 1) { super(msg); this.code = code; }
@@ -79,6 +80,16 @@ export const HANDLERS = {
   "anchor-request": (ctx, a) => anchorRequest(syncCtx(ctx), need(a, "plan")),
   "push-request": (ctx, a) => pushRequest(syncCtx(ctx), need(a, "plan")),
   "on-finish": (ctx, a) => onFinish(syncCtx(ctx), { autonomy: opt(a.autonomy), branch: opt(a.branch) }),
+  // Roda também com o tracker desligado: é o caminho que DESLIGA o marcador.
+  "timing-mark": (ctx) => {
+    let on = false;
+    try {
+      const t = configOf(ctx.worktree);
+      on = t.enabled === true && t.timing.enabled === true && timingEnvAllows(process.env);
+    } catch { on = false; }
+    setMarker(ctx.root, on);
+    return { ok: true, timing: on };
+  },
 };
 
 export async function main(argv) {

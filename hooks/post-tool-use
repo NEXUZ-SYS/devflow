@@ -395,4 +395,22 @@ if [ "${DEVFLOW_INSTINCTS_ENABLED:-}" != "0" ] && [ "${DEVFLOW_INSTINCT_PROFILE:
   node "${CLAUDE_PLUGIN_ROOT}/scripts/instinct-cli.mjs" capture --tool="$TOOL_NAME" --target="$TARGET" --outcome="${OUTCOME:-ok}" >/dev/null 2>&1 || true
 fi
 
+# ── Progresso (ADR-015): carimbo do cronômetro + enriquecimento pelo PREVC ──
+# Só onde o tracker foi ligado (diretório do Progresso na árvore principal, sem
+# symlink). O carimbo não chama node; o gate por env (ADR-005) só restringe.
+. "${PLUGIN_ROOT}/hooks/progress-lib.sh"
+P_CWD="${CWD:-}"
+[ -n "$P_CWD" ] || P_CWD=$(devflow_payload_cwd "$INPUT") || P_CWD="$PWD"
+if P_DIR=$(devflow_progress_dir "$P_CWD"); then
+  if [ -f "$P_DIR/timing.on" ] && [ ! -h "$P_DIR/timing.jsonl" ] \
+     && [ "${DEVFLOW_PROGRESS_TIMING:-}" != "0" ] && [ "${DEVFLOW_INSTINCT_PROFILE:-}" != "off" ]; then
+    P_BRANCH=$(git -C "$P_CWD" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)
+    case "$P_BRANCH" in ''|-*|*[!A-Za-z0-9._/+-]*) P_BRANCH=HEAD ;; esac
+    printf '{"t":%s,"branch":"%s"}\n' "${EPOCHSECONDS:-$(date +%s)}" "$P_BRANCH" 2>/dev/null >> "$P_DIR/timing.jsonl" || true
+  fi
+  if [ "$TOOL_NAME" = "Bash" ] && [[ "${BASH_CMD:-}" =~ $DEVFLOW_GIT_COMMIT_RE ]]; then
+    node "${PLUGIN_ROOT}/scripts/progress-cli.mjs" enrich-auto --project="$P_CWD" >/dev/null 2>&1 || true
+  fi
+fi
+
 exit 0

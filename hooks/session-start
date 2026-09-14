@@ -127,6 +127,14 @@ if [ -f "${project_root}/.context/runtime/workflows/prevc.json" ]; then
   resume_context=$(timeout 1 node "${PLUGIN_ROOT}/scripts/lib/workflow-resume.mjs" "${project_root}" 2>/dev/null || printf '')
 fi
 
+# --- Cronômetro do Progresso (ADR-015 / ADR-005): liga ou desliga o marcador ---
+# Em segundo plano (não atrasa a sessão) e só onde o tracker foi ligado: o diretório
+# do Progresso existe na árvore principal. Quem decide é o parser único, via CLI.
+. "${PLUGIN_ROOT}/hooks/progress-lib.sh"
+if devflow_progress_dir "${project_root}" >/dev/null; then
+  ( node "${PLUGIN_ROOT}/scripts/progress-cli.mjs" timing-mark --project="${project_root}" >/dev/null 2>&1 & )
+fi
+
 # --- Read using-devflow skill ---
 
 using_devflow_content=$(cat "${PLUGIN_ROOT}/skills/using-devflow/SKILL.md" 2>&1 || echo "Error reading using-devflow skill")
