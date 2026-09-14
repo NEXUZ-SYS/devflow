@@ -1,7 +1,7 @@
 // tests/lib/test-doctor-tracker.mjs — checks do tracker e git-hooks pela política D12 (ADR-015).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, truncateSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, truncateSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCheck } from "../../scripts/lib/doctor.mjs";
@@ -138,4 +138,33 @@ test("git-hooks: exige o marcador do auto-mine e reconhece o trecho sob core.hoo
 test("sem ctx.exec o git-hooks mantém o comportamento antigo (.git/hooks)", () => {
   const d = proj({ yaml: "mempalace:\n  autoMine: post-merge\n" });
   assert.equal(getCheck("git-hooks").run({ cwd: d, which: () => true }).status, "WARN");
+});
+
+// ── Correção — rodada 1 (I1): contenção do ADR-014 ──────────────────
+test("tracker-hook: diretório do Progresso é symlink → WARN de estado recusado, não de tamanho (ADR-014)", () => {
+  const outside = mkdtempSync(join(tmpdir(), "dt-outside-"));
+  try {
+    const ledger = join(outside, "ledger.jsonl");
+    writeFileSync(ledger, "");
+    truncateSync(ledger, 13 * 1024 * 1024); // acima do limiar de 12 MiB — não pode ser isso a disparar o WARN
+    const d = proj({ yaml: ON, hooks: BOTH, progress: false });
+    mkdirSync(join(d, ".context/runtime"), { recursive: true });
+    symlinkSync(outside, join(d, ".context/runtime/progress"), "dir");
+    const r = run("tracker-hook", ctx(d));
+    assert.equal(r.status, "WARN");
+    assert.doesNotMatch(r.diagnosis, /MiB/);
+    assert.match(r.diagnosis, /recusad/);
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+// ── Correção — rodada 1 (I2): erro do bloco tracker: não vira "desligado" ──
+test("tracker-hook: bloco tracker: inválido não avalia hooks nem sugere desinstalar", () => {
+  const bad = "tracker:\n  enabled: true\n  sync: onfinish\n";
+  const d = proj({ yaml: bad, hooks: BOTH });
+  const r = run("tracker-hook", ctx(d));
+  assert.equal(r.status, "WARN");
+  assert.equal(r.repair, "");
+  assert.doesNotMatch(r.diagnosis, /desinstal/i);
 });

@@ -21,6 +21,7 @@ import { resolveReadPaths, contextPaths } from "./context-paths.mjs";
 import { readVerifyFromPath, readBlockField, readTracker } from "./devflow-config.mjs";
 import { readMcp } from "./mcp-config.mjs";
 import { loadMap } from "./tracker-map.mjs";
+import { progressDir, ContainmentError } from "./progress-fs.mjs";
 import { readPluginEnv, isInstalled, highestInstalled, highestInstalledEntry } from "./plugin-env.mjs";
 import { parseVersion } from "./version-guard.mjs";
 
@@ -315,7 +316,17 @@ const trackerHook = {
   severity: "warn",
   destructive: false,
   run(ctx) {
-    const { cfg } = readTrackerCfg(ctx.cwd);
+    const { cfg, error } = readTrackerCfg(ctx.cwd);
+    // Correção — rodada 1 (I2): bloco tracker: inválido NÃO é "tracker desligado" — cfg
+    // vem null pelos dois motivos, mas só aqui o diagnóstico correto é outro (não avaliado)
+    // e o repair de desinstalar hooks seria nocivo (ledger perde continuidade).
+    if (error) {
+      return {
+        status: "WARN",
+        diagnosis: "bloco tracker: inválido no .devflow.yaml — o estado dos hooks do Progresso não foi avaliado; veja o check tracker-mcp.",
+        repair: "",
+      };
+    }
     const facts = gitFacts(ctx);
     const states = ["post-commit", "post-rewrite"].map((h) => [h, hookState(ctx, facts, h, PROGRESS_MARKER)]);
     const on = Boolean(cfg && cfg.enabled);
@@ -343,17 +354,40 @@ const trackerHook = {
       };
     }
     const mainRoot = dirname(facts.common);
-    const dir = contextPaths(mainRoot).progress;
-    if (!existsSync(dir)) {
-      return { status: "WARN", diagnosis: "tracker ligado, mas o diretório do Progresso não existe na árvore principal — o shim descarta os commits (ex.: depois de git clean -xdf).", repair: "/devflow config §4.8 (passo de preparação) recria o diretório." };
+    const repairPrepare = "/devflow config §4.8 (passo de preparação) recria o diretório.";
+    const refused = {
+      status: "WARN",
+      diagnosis: "estado do Progresso recusado (symlink ou não-diretório, típico de clone) — o shim descarta os commits; o estado precisa ser recriado localmente.",
+      repair: repairPrepare,
+    };
+    // Correção — rodada 1 (I1): a leitura do diretório do Progresso passa pela contenção do
+    // ADR-014 (progress-fs.mjs) — nunca existsSync/lstatSync direto no diretório, que segue
+    // symlink. progressDir(root) devolve null quando o diretório não existe (WARN de ausência,
+    // igual antes) e lança ContainmentError quando algum componente é symlink ou não é
+    // diretório (WARN de estado recusado, mesmo repair do diretório ausente).
+    let dir;
+    try {
+      dir = progressDir(mainRoot);
+    } catch (e) {
+      if (e instanceof ContainmentError) return refused;
+      throw e;
     }
-    let size = 0;
-    try { size = lstatSync(join(dir, "ledger.jsonl")).size; } catch { size = 0; }
+    if (!dir) {
+      return { status: "WARN", diagnosis: "tracker ligado, mas o diretório do Progresso não existe na árvore principal — o shim descarta os commits (ex.: depois de git clean -xdf).", repair: repairPrepare };
+    }
+    // ledger.jsonl/timing.jsonl DENTRO do diretório já validado: se algum for symlink, mesma
+    // regra do openContained (ELOOP) — trata como estado recusado, nunca segue o link para medir.
+    let ledgerStat = null;
+    try { ledgerStat = lstatSync(join(dir, "ledger.jsonl")); } catch { ledgerStat = null; }
+    if (ledgerStat && ledgerStat.isSymbolicLink()) return refused;
+    const size = ledgerStat ? ledgerStat.size : 0;
     if (size >= LEDGER_WARN_BYTES) {
       return { status: "WARN", diagnosis: `ledger do Progresso com ${Math.round(size / 1048576)} MiB — a 16 MiB o sync para; a rotação ainda é manual.`, repair: "Sincronize o que está pendente e arquive o ledger (ver ADR-015)." };
     }
-    let tsize = 0;
-    try { tsize = lstatSync(join(dir, "timing.jsonl")).size; } catch { tsize = 0; }
+    let timingStat = null;
+    try { timingStat = lstatSync(join(dir, "timing.jsonl")); } catch { timingStat = null; }
+    if (timingStat && timingStat.isSymbolicLink()) return refused;
+    const tsize = timingStat ? timingStat.size : 0;
     if (tsize >= 8 * 1024 * 1024) {
       return { status: "WARN", diagnosis: "timing.jsonl passou de 8 MiB — o cronômetro deixou de ser lido; o próximo approve trunca o arquivo.", repair: "Rode /devflow:devflow-progress sync (o approve poda e trunca)." };
     }
