@@ -1,0 +1,11 @@
+{
+  "source": "get_model_schema(project.task) — Odoo 17 interno, somente leitura, 2026-09-10",
+  "model": "project.task",
+  "fields": [
+    "name", "description", "priority", "sequence", "stage_id", "tag_ids", "state", "active",
+    "project_id", "parent_id", "child_ids", "subtask_count", "user_ids", "partner_id", "company_id",
+    "date_deadline", "date_end", "allocated_hours", "effective_hours", "remaining_hours", "progress",
+    "timesheet_ids", "milestone_id", "depend_on_ids", "dependent_ids",
+    "sprint_id", "pr_uri", "is_process_task", "task_type", "complexity", "story_points", "severity"
+  ]
+}

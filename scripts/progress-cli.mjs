@@ -13,6 +13,7 @@ import { progressRoot, setGitTimeout, trackedRuntime, worktreeRoot } from "./lib
 import { addEntry, enrichCommit, enrichFromWorkflow } from "./lib/progress-local.mjs";
 import { anchorRequest, approvePlan, buildPlan, onFinish, pushRequest, recordResult } from "./lib/progress-sync.mjs";
 import { setMarker, timingEnvAllows } from "./lib/progress-timing.mjs";
+import { loadMap, resolveMap } from "./lib/tracker-map.mjs";
 
 class CliError extends Error {
   constructor(msg, code = 1) { super(msg); this.code = code; }
@@ -35,7 +36,7 @@ const FROM_HOOKS = new Set(["enrich-auto", "timing-mark"]);
 // Exigem tracker.enabled: true.
 const WRITES = new Set(["enrich", "enrich-auto", "note", "milestone", "daily", "approve", "record", "anchor-request", "push-request"]);
 // Não tocam o diretório do Progresso: dispensam a checagem de runtime versionado.
-const NO_LEDGER = new Set(["mcp-servers"]);
+const NO_LEDGER = new Set(["mcp-servers", "resolve-map"]);
 
 function devflowYaml(worktree) {
   return join(contextPaths(worktree).root, ".devflow.yaml");
@@ -101,6 +102,15 @@ export const HANDLERS = {
   },
   // Só nomes: URL, headers e env do .mcp.json podem carregar credencial e nunca são impressos.
   "mcp-servers": (ctx) => ({ servers: mcpServerNames(ctx.worktree) }),
+  // Usado pela skill adaptadora no describe: o mapa do projeto contra os campos do schema ao vivo.
+  "resolve-map": (ctx, a) => {
+    const map = loadMap(readFileSync(need(a, "map"), "utf-8"));
+    const src = need(a, "fields");
+    const fields = parseJson(src === "-" ? readFileSync(0, "utf-8") : readFileSync(src, "utf-8"), "fields");
+    if (!Array.isArray(fields) || !fields.every((f) => typeof f === "string")) fail("--fields deve ser uma lista JSON de nomes de campo");
+    const r = resolveMap(map, new Set(fields));
+    return { ...r, fields: Object.fromEntries(Object.entries(r.resolved).map(([k, s]) => [k, s.field])) };
+  },
 };
 
 export async function main(argv) {

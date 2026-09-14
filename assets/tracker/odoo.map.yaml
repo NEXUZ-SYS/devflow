@@ -1,0 +1,86 @@
+# assets/tracker/odoo.map.yaml — mapa canônico → Odoo 17 (padrão do plugin).
+# A /devflow config §4.8 copia este arquivo para .context/tracker/odoo.map.yaml e
+# nunca o sobrescreve: edite a cópia do projeto, não esta.
+#
+# required: true → o campo precisa existir no schema ao vivo, senão o describe
+# falha fechado. Os demais só são usados se existirem. Num Odoo padrão, sprint_id,
+# task_type, complexity, pr_uri e x_devflow_branch não existem.
+#
+# gate: política do hook PreToolUse (ADR-015, D11). allowTools são as ferramentas
+# de LEITURA do servidor MCP liberadas sem aprovação. Este mapa não declara
+# gate.modelScopedTools (padrão escolhido): sem essa lista, QUALQUER outra
+# ferramenta deste servidor, em qualquer modelo, só passa com o lote aprovado
+# enquanto o tracker estiver ligado. Não declare create/update/delete em
+# modelScopedTools — a escrita relacional alcança os registros do tracker (o
+# x2many de um create/update em ordem de venda ou fatura pode apontar de volta
+# para project.task, project.sprint, account.analytic.line ou mail.message).
+# Trabalho no ERP fora do tracker vai por outra conexão MCP configurada pelo
+# operador. Acrescente aqui, na cópia do projeto, outras ferramentas de LEITURA
+# que o seu servidor tenha.
+#
+# Sem comentário no fim de linha e sem mapa inline: o parser do DevFlow é um subset.
+adapter: odoo
+models:
+  work_item: project.task
+  sprint: project.sprint
+  timesheet: account.analytic.line
+  chatter: mail.message
+gate:
+  modelArg: model
+  allowTools:
+    - authenticate
+    - complete_authentication
+    - get_session_info
+    - list_companies
+    - list_models
+    - get_model_schema
+    - get_record
+    - search_records
+    - search_count
+    - search_read_group
+    - name_search
+fields:
+  title:
+    field: name
+    required: true
+  path:
+    field: parent_id
+    required: true
+  project:
+    field: project_id
+  state:
+    field: state
+    required: true
+    values:
+      created: 01_in_progress
+      done: 1_done
+  type:
+    field: task_type
+    values:
+      feature: feature
+      bug: bug
+      hotfix: hotfix
+      improvement: improvement
+      documentation: documentation
+  size:
+    field: complexity
+    values:
+      QUICK: P
+      SMALL: M
+      MEDIUM: G
+      LARGE: GG
+  sprint:
+    field: sprint_id
+  pr:
+    field: pr_uri
+  assignees:
+    field: user_ids
+  branch:
+    field: x_devflow_branch
+progress:
+  name: name
+  hours: unit_amount
+  task: task_id
+  date: date
+  key: ref
+constants: {}
