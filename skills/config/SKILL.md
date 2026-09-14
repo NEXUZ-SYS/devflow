@@ -686,6 +686,86 @@ Detecte o stack pelo manifesto (`package.json` → Node; `pyproject.toml`/`pytes
 
 > **Nota de alcance (v1).** O contrato, o executor, o ledger e o gate de V são agnósticos de linguagem e rodam em qualquer projeto via o plugin. Duas peças, porém, têm alcance limitado no v1: (a) o **guard anti-enfraquecimento de testes** (`test-weakening-guard`) só reconhece testes **JS/`.mjs`** (`node:assert`) — em projetos Python/Odoo ele é inerte (o guard do *contrato* e o gate seguem valendo); (b) o **CI árbitro** (o que dá a garantia gerador ≠ verificador via required check) é **dogfoodado no repo devflow**; em projetos-cliente, ligar um CI que re-rode os sinais é responsabilidade do time — sem isso, o gate local é auto-atestação (D7a). Ver ADR-013.
 
+### 4.8 Oferecer rastreabilidade com tracker externo (opt-in)
+
+Liga o Progresso (ADR-015): todo commit vira um registro local e, sob aprovação, sobe para um tracker externo. É opt-in explícito, porque instala git hooks e escreve num sistema externo.
+
+1. Pergunte com AskUserQuestion: "Ligar a rastreabilidade com tracker externo?", com as opções **Sim** e **Agora não**. Com "Agora não", nada muda.
+2. Liste os servidores do `.mcp.json`. O comando imprime só nomes, nunca URL, header ou token:
+   ```bash
+   node "$CLAUDE_PLUGIN_ROOT/scripts/progress-cli.mjs" mcp-servers --project="$(git rev-parse --show-toplevel)"
+   ```
+3. Pergunte o adaptador (`odoo`, `fake` ou uma skill própria) e o servidor. **NUNCA escolha sozinho** quando houver mais de um candidato: dois servidores do mesmo tipo é o caso comum. Um servidor com `valid: false` não pode ser usado. Peça para renomear a entrada no `.mcp.json` para `[A-Za-z0-9_-]` (ex.: `odoo interno` → `odoo-interno`).
+4. Prepare o projeto antes da impressão digital, porque o adaptador lê o mapa do projeto. O diretório do Progresso é criado na **árvore principal**, também quando o preparo roda de uma worktree. Troque `<adapter>` pelo adaptador escolhido:
+   <!-- tracker-prepare -->
+   ```bash
+   ROOT="$(git rev-parse --show-toplevel)"
+   COMMON="$(git rev-parse --path-format=absolute --git-common-dir)"
+   case "$COMMON" in
+     /*/.git|[A-Za-z]:/*/.git) MAIN="${COMMON%/.git}" ;;
+     *) echo "layout de repositório não suportado (ou git < 2.31): o Progresso exige a árvore principal com .git" >&2; exit 1 ;;
+   esac
+   for P in "$MAIN/.context" "$MAIN/.context/runtime" "$MAIN/.context/runtime/progress" \
+            "$ROOT/.context" "$ROOT/.context/tracker" "$ROOT/.gitignore" \
+            "$ROOT/.context/tracker/<adapter>.map.yaml"; do
+     if [ -h "$P" ]; then
+       echo "recusado: $P é um link simbólico — estado vindo de clone não é confiável; nada foi escrito" >&2
+       exit 1
+     fi
+   done
+   mkdir -p "$MAIN/.context/runtime/progress" "$ROOT/.context/tracker" "$COMMON/info"
+   add_line() {  # acrescenta a linha, sem colar na última se o arquivo não termina em quebra de linha
+     grep -qxF '.context/runtime/' "$1" 2>/dev/null && return 0
+     [ -s "$1" ] && [ -n "$(tail -c1 "$1")" ] && echo >> "$1"
+     echo '.context/runtime/' >> "$1"
+   }
+   add_line "$COMMON/info/exclude"
+   add_line "$ROOT/.gitignore"
+   MAP="$CLAUDE_PLUGIN_ROOT/assets/tracker/<adapter>.map.yaml"
+   if [ -f "$MAP" ] && [ ! -f "$ROOT/.context/tracker/<adapter>.map.yaml" ]; then cp "$MAP" "$ROOT/.context/tracker/"; fi
+   ```
+   O mapa é copiado só se ainda não existir (ADR-012). Campos, constantes e ferramentas liberadas no gate (`gate.allowTools`) específicos do projeto vão nele, e ele é versionado.
+5. Impressão digital: invoque a skill adaptadora (`devflow:tracker-<adapter>`) na operação `describe`. Mostre o banco e o usuário da sessão dentro de `<UNTRUSTED_TRACKER_DATA>` e pergunte "É este o tracker certo?". Só com "sim" o banco vira `expect.database`.
+6. Pergunte o cronômetro em separado (ADR-005): `timing.enabled: true` só com "sim" explícito.
+7. Grave o bloco com `mergeSection(yaml, "tracker", <bloco>)`, o mesmo mecanismo do §4.7:
+   ```yaml
+   tracker:
+     enabled: true
+     adapter: <adapter>
+     mcpServer: <servidor>
+     expect:
+       database: <banco confirmado>
+     sync: on-finish
+     timing:
+       enabled: <true|false>
+       idleThresholdMin: 15
+   ```
+8. Instale os hooks e materialize o marcador do cronômetro:
+   <!-- tracker-hooks -->
+   ```bash
+   ROOT="$(git rev-parse --show-toplevel)"
+   for h in post-commit post-rewrite; do
+     bash "$CLAUDE_PLUGIN_ROOT/scripts/install-git-hook.sh" "$ROOT" \
+       "$CLAUDE_PLUGIN_ROOT/assets/tracker/hooks/devflow-progress-hook.sh" "$h" devflow:progress-hook
+     echo "install $h: exit $?"
+   done
+   node "$CLAUDE_PLUGIN_ROOT/scripts/progress-cli.mjs" timing-mark --project="$ROOT"
+   ```
+   - **Saída 1** (já existe um hook de terceiros): não sobrescreva. Repasse ao usuário o trecho de encadeamento que o instalador imprimiu, para inserir logo após a linha `#!` do hook (antes de qualquer `exit`, `exec` ou leitura do stdin; no fim do arquivo ele pode nunca rodar).
+   - **Saída 3** (`core.hooksPath` definido: husky ou config global): nada foi escrito no diretório de hooks. Repasse o trecho para o usuário colar **logo após a linha `#!`** dos scripts `post-commit` e `post-rewrite` do gerenciador (husky: `.husky/<hook>`); um comando antes dele pode consumir o stdin do `post-rewrite`, e um `exit`/`exec` antes dele o impede de rodar. Sem isso os commits não entram no ledger, e o `doctor` acusa.
+   - **Saída 3 com lefthook**: ele regenera `.git/hooks`. O usuário cria um comando no `lefthook.yml` que roda o trecho; no `post-rewrite`, o comando precisa receber o stdin e o primeiro argumento do hook (a sintaxe está na documentação do lefthook).
+   - **Saída 0 "already chained"**: o trecho já estava num hook existente; nada muda.
+   - Worktrees: o ledger mora na árvore principal; não é preciso repetir nada em cada worktree.
+9. Para desligar: `tracker.enabled: false` via `mergeSection`, depois
+   ```bash
+   ROOT="$(git rev-parse --show-toplevel)"
+   for h in post-commit post-rewrite; do
+     bash "$CLAUDE_PLUGIN_ROOT/scripts/uninstall-git-hook.sh" "$ROOT" "$h" devflow:progress-hook
+   done
+   node "$CLAUDE_PLUGIN_ROOT/scripts/progress-cli.mjs" timing-mark --project="$ROOT"
+   ```
+   O ledger local fica onde está: desligar não apaga histórico. Se o trecho foi colado num gerenciador, ele fica inerte sem a cópia estável; apague as linhas com `devflow:progress-hook`.
+
 ### 5. Se `.context/.devflow.yaml` já existe
 
 **Não** trate isto como um binário "manter tudo" vs "reconfigurar tudo". O caminho padrão é o **patch incremental**: mostrar o estado de TODAS as áreas (inclusive as ausentes) e configurar **apenas** as selecionadas, sem tocar no resto.

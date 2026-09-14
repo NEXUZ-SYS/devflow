@@ -843,6 +843,10 @@ When reporting (Step 7), include:
 - .context/engineering/— [scaffolded | filled by engineering-context]
 ```
 
+## Step 5.6: Rastreabilidade com tracker externo (opt-in)
+
+Ofereça ligar o Progresso (ADR-015): todo commit vira um registro local que, sob aprovação, sobe para um tracker externo (Odoo, ou outro com skill adaptadora). Se o usuário aceitar, execute a §4.8 da `devflow:config` inteira: servidor explícito, preparo do projeto, impressão digital, bloco `tracker:` e hooks. Se recusar, não crie nada. O tracker fica desligado e pode ser ligado depois com `/devflow config`.
+
 ## Step 6: Verify Compatibility
 
 After scaffolding, verify:

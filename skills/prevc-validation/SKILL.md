@@ -327,6 +327,25 @@ plan({ action: "commitPhase", phase: "V" })
 workflow-advance()  # Moves to C phase
 ```
 
+## Step 6.5: Tracker on-finish (QUICK/SMALL)
+
+Só em QUICK e SMALL: essas escalas não têm fase C, então o fim do workflow é aqui. Em MEDIUM e LARGE quem faz isto é o Step 3.5 da `devflow:prevc-confirmation`.
+
+Depois do gate cumprido e **antes** de qualquer finalização da branch (merge ou PR):
+
+```bash
+BRANCH=$(git branch --show-current)
+node "$CLAUDE_PLUGIN_ROOT/scripts/progress-cli.mjs" on-finish --branch="$BRANCH" --project="$(git rev-parse --show-toplevel)"
+```
+
+| `action` | O que fazer |
+|---|---|
+| `noop` | nada (tracker desligado, `sync: manual` ou nada pendente na branch) |
+| `report-only` | informar "<n> Progressos pendentes — rode /devflow:devflow-progress sync" |
+| `sync` | invoke `devflow:tracker-sync` com `--branch=$BRANCH` (a aprovação é da própria skill) |
+
+A autonomia é lida pela CLI do `.context/workflow/status.yaml`. Não passe `--autonomy` para liberar: o argumento só restringe.
+
 ## Anti-Patterns
 
 | Thought | Reality |

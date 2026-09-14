@@ -143,6 +143,18 @@ describe("progress-cli local", () => {
     assert.equal(JSON.parse(cli(d, "enrich-auto").stdout).reason, "HEAD não é recente");
     assert.equal(readEvents(d).filter((x) => x.ev === "enrich").length, 0);
   });
+
+  it("mcp-servers lista só nomes e marca os fora do charset", () => {
+    const d = repo();
+    writeFileSync(join(d, ".mcp.json"), JSON.stringify({ mcpServers: {
+      "MCP_interno": { type: "http", url: "https://segredo.example/mcp?token=abc" },
+      "odoo interno": { type: "http", url: "https://x.example" },
+    } }));
+    const r = cli(d, "mcp-servers");
+    assert.equal(r.status, 0);
+    assert.deepEqual(JSON.parse(r.stdout).servers, [{ name: "MCP_interno", valid: true }, { name: "odoo interno", valid: false }]);
+    assert.doesNotMatch(r.stdout, /segredo|token|https/);
+  });
 });
 
 // --- Correção — rodada 1: flag nua (boolean `true`) engolindo texto do usuário via String(...) ---

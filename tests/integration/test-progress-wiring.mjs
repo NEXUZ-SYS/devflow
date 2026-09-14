@@ -93,3 +93,43 @@ describe("skills e comando do Progresso", () => {
     assert.ok(trecho.includes("</UNTRUSTED_TRACKER_DATA>"), "Passo 4 sem tag de fechamento");
   });
 });
+
+describe("fiação nos fluxos", () => {
+  const between = (src, a, b) => {
+    const i = src.indexOf(a);
+    const j = src.indexOf(b, i + 1);
+    return i >= 0 && j > i ? src.slice(i, j) : "";
+  };
+
+  it("config §4.8: servidor explícito, preparo ANTES do describe, hooks com as saídas 1 e 3", () => {
+    const s = between(read("skills/config/SKILL.md"), "### 4.8", "### 5. Se `.context/.devflow.yaml` já existe");
+    assert.ok(s, "a §4.8 precisa existir antes da §5");
+    for (const t of ["mcp-servers", "NUNCA escolha", "<!-- tracker-prepare -->", "`describe`", "expect", 'mergeSection(yaml, "tracker"',
+      "<!-- tracker-hooks -->", "install-git-hook.sh", "devflow:progress-hook", "Saída 1", "Saída 3", "uninstall-git-hook.sh", "timing-mark"]) {
+      assert.ok(s.includes(t), `§4.8 sem '${t}'`);
+    }
+    assert.ok(s.indexOf("<!-- tracker-prepare -->") < s.indexOf("`describe`"), "o preparo vem antes do describe");
+  });
+
+  it("project-init oferece o tracker e delega à config §4.8", () => {
+    const s = between(read("skills/project-init/SKILL.md"), "## Step 5.6", "## Step 6: Verify Compatibility");
+    assert.match(s, /devflow:config/);
+    assert.match(s, /§4\.8/);
+  });
+
+  it("prevc-validation roda o on-finish filtrado pela branch, só em QUICK/SMALL", () => {
+    const s = between(read("skills/prevc-validation/SKILL.md"), "## Step 6.5", "## Anti-Patterns");
+    for (const t of ["on-finish --branch", "QUICK", "SMALL", "devflow:tracker-sync", "report-only"]) assert.ok(s.includes(t), t);
+    assert.doesNotMatch(s, /--autonomy=</, "sem autonomia livre no argumento");
+  });
+
+  it("prevc-confirmation roda o on-finish ANTES do Step 4 (merge), separado do autoFinish", () => {
+    const src = read("skills/prevc-confirmation/SKILL.md");
+    const i = src.indexOf("## Step 3.5");
+    const j = src.indexOf("## Step 4: Finalize Branch");
+    assert.ok(i > 0 && j > i, "o Step 3.5 vem antes do Step 4");
+    const s = src.slice(i, j);
+    for (const t of ["on-finish --branch", "devflow:tracker-sync", "autoFinish", "antes do merge"]) assert.ok(s.includes(t), t);
+    assert.doesNotMatch(s, /--autonomy=</);
+  });
+});

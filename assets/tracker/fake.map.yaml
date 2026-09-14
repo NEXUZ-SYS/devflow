@@ -1,0 +1,18 @@
+# assets/tracker/fake.map.yaml — mapa do adaptador falso (testes e demonstrações).
+# A /devflow config §4.8 copia este arquivo para .context/tracker/fake.map.yaml e
+# nunca o sobrescreve. O adaptador falso não usa MCP: a seção gate existe para o
+# formato ficar completo e servir de exemplo.
+adapter: fake
+models:
+  work_item: task
+  timesheet: record
+gate:
+  modelArg: model
+  allowTools:
+    - search_records
+fields:
+  title:
+    field: title
+    required: true
+  branch:
+    field: branch

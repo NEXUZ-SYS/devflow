@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { contextPaths } from "./lib/context-paths.mjs";
 import { readProtectedBranchesFromPath, readTrackerFromPath } from "./lib/devflow-config.mjs";
+import { mcpServerNames } from "./lib/mcp-config.mjs";
 import { fold, readEvents, statusOf } from "./lib/progress-ledger.mjs";
 import { progressRoot, setGitTimeout, trackedRuntime, worktreeRoot } from "./lib/progress-git.mjs";
 import { addEntry, enrichCommit, enrichFromWorkflow } from "./lib/progress-local.mjs";
@@ -34,7 +35,7 @@ const FROM_HOOKS = new Set(["enrich-auto", "timing-mark"]);
 // Exigem tracker.enabled: true.
 const WRITES = new Set(["enrich", "enrich-auto", "note", "milestone", "daily", "approve", "record", "anchor-request", "push-request"]);
 // Não tocam o diretório do Progresso: dispensam a checagem de runtime versionado.
-const NO_LEDGER = new Set();
+const NO_LEDGER = new Set(["mcp-servers"]);
 
 function devflowYaml(worktree) {
   return join(contextPaths(worktree).root, ".devflow.yaml");
@@ -90,6 +91,8 @@ export const HANDLERS = {
     setMarker(ctx.root, on);
     return { ok: true, timing: on };
   },
+  // Só nomes: URL, headers e env do .mcp.json podem carregar credencial e nunca são impressos.
+  "mcp-servers": (ctx) => ({ servers: mcpServerNames(ctx.worktree) }),
 };
 
 export async function main(argv) {

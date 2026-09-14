@@ -192,6 +192,25 @@ Antes de finalizar o branch:
 
 **Completion summary:** acrescente a seção **"ADRs criadas/evoluídas neste workflow"**, listando os nomes tocados (passo 2) e o resultado do sweep.
 
+## Step 3.5: Tracker on-finish (MEDIUM/LARGE, antes do merge)
+
+Feche o ciclo do Progresso **antes do merge**. Depois dele (squash e branch apagada) os commits deixam de ser alcançáveis, e a worktree pode já ter sido removida.
+
+```bash
+BRANCH=$(git branch --show-current)
+node "$CLAUDE_PLUGIN_ROOT/scripts/progress-cli.mjs" on-finish --branch="$BRANCH" --project="$(git rev-parse --show-toplevel)"
+```
+
+| `action` | O que fazer |
+|---|---|
+| `noop` | nada |
+| `report-only` | informar "<n> Progressos pendentes — rode /devflow:devflow-progress sync" |
+| `sync` | invoke `devflow:tracker-sync` com `--branch=$BRANCH` |
+
+A autonomia é lida pela CLI do `.context/workflow/status.yaml`; o `--autonomy` só restringe, então não o passe para liberar.
+
+**`autoFinish: true` não cobre este passo e não é interrompido por ele.** A aprovação do tracker acontece aqui, antes de o Step 4 começar; o pipeline do autoFinish (bump, commit, push, merge) roda depois, sem pausa. Em `autonomy: autonomous` o `on-finish` só reporta.
+
 ## Step 4: Finalize Branch
 
 <HARD-GATE>
