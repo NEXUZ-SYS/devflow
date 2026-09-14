@@ -244,3 +244,31 @@ describe("progress-cli local — correção rodada 1 (validação de entrada)", 
     assert.equal(JSON.parse(r.stdout).reason, "workflow fora da allowlist");
   });
 });
+
+// --- Task 18b: abort na CLI (validação de entrada e tracker desligado) ---
+describe("progress-cli abort — Task 18b", () => {
+  it("abort com --plan ausente, nu, vazio ou fora do formato sai 1 e não grava", () => {
+    const d = repo();
+    const casos = [
+      [[], /--plan obrigatório/],
+      [["--plan"], /--plan obrigatório/],
+      [["--plan="], /--plan obrigatório/],
+      [["--plan=xyz"], /--plan inválido/],
+      [["--plan=0123456789ABCDEF"], /--plan inválido/],
+    ];
+    for (const [args, re] of casos) {
+      const r = cli(d, "abort", ...args);
+      assert.equal(r.status, 1, `${JSON.stringify(args)}: ${r.stderr}`);
+      assert.match(r.stderr, re, JSON.stringify(args));
+    }
+    assert.equal(readEvents(d).length, 0, "nada gravado no ledger");
+  });
+
+  it("abort com o tracker desligado recusa como os demais comandos de escrita, sem gravar", () => {
+    const d = repo("git:\n  strategy: branch-flow\n");
+    const r = cli(d, "abort", "--plan=0123456789abcdef");
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /tracker desligado/);
+    assert.equal(readEvents(d).length, 0);
+  });
+});

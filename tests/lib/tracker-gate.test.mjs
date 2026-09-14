@@ -74,6 +74,17 @@ test("permissão expirada, com validade impossível, de outro banco, ou de lote 
   assert.equal(decide({ permit, events: [] }).decision, "deny");
 });
 
+// Task 18b: o abort grava 'aborted' e só DEPOIS apaga a permissão. Se a remoção falhar
+// (clearPermit engole o erro), sobra uma permissão órfã ainda dentro da validade — o gate
+// relê o ledger e precisa negar, porque o lote dela já foi fechado.
+test("Task 18b: permissão válida de um lote abortado (permissão órfã) → deny; describe + approve novos voltam a liberar", () => {
+  const abortado = [...approved, { ev: "aborted", planId: P }];
+  const r = decide({ permit, events: abortado });
+  assert.equal(r.decision, "deny");
+  assert.match(r.reason, /não está aprovado/);
+  assert.equal(decide({ permit, events: [...abortado, ...approved] }).decision, "allow");
+});
+
 test("mapa ausente → deny até para leitura (fail-closed)", () => {
   const r = decide({ toolName: "mcp__srv__search_records", gate: null });
   assert.equal(r.decision, "deny");

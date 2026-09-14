@@ -76,9 +76,16 @@ const SCHEMA = {
   push_pending: (e) => str(PLAN_RE)(e.planId) && Array.isArray(e.keys) && e.keys.length <= 500 && e.keys.every(str(KEY_RE)),
   synced: (e) => str(KEY_RE)(e.key) && str(URI_RE)(e.remote_ref) && str(PLAN_RE)(e.planId),
   failed: (e) => str(KEY_RE)(e.key) && text(e.error, 500) && str(PLAN_RE)(e.planId),
+  // Task 18b: fecha o lote de um planId SEM sincronizar — os itens continuam pendentes.
+  aborted: (e) => str(PLAN_RE)(e.planId),
   orphaned: (e) => str(KEY_RE)(e.key),
 };
 export const EVENT_KINDS = new Set(Object.keys(SCHEMA));
+
+// Eventos que FECHAM o lote de um planId. Fonte única para o frescor (planState) e para o
+// lote aberto do protocolo (progress-sync): as duas leituras não podem divergir, senão um
+// lote abortado seguiria "aberto" para uma e fechado para a outra.
+export const BATCH_CLOSE = new Set(["synced", "failed", "aborted"]);
 
 // Campos que cada `ev` conhece — exatamente os que o SCHEMA acima referencia — mais
 // `ev`/`ts` (universais). Fecha o objeto de evento: nada além disso sobrevive.
@@ -97,6 +104,7 @@ const FIELDS = {
   push_pending: ["planId", "keys"],
   synced: ["key", "remote_ref", "planId"],
   failed: ["key", "error", "planId"],
+  aborted: ["planId"],
   orphaned: ["key"],
 };
 
@@ -204,7 +212,9 @@ export function fold(events) {
         if (p && p.sync.state !== "synced") p.sync = { ...p.sync, state: "orphaned" };
         break;
       }
-      default: break; // rewritten, described, approved, anchor_pending/created e push_pending são lidos pelo protocolo
+      // rewritten, described, approved, anchor_pending/created, push_pending e aborted são lidos
+      // pelo protocolo. 'aborted' fecha o lote sem mexer no estado dos itens: seguem pendentes.
+      default: break;
     }
   }
   for (const p of by.values()) if (p.kind === "commit") p.hash = tip(p.origin);
@@ -239,15 +249,15 @@ export function planIdOf(items) {
 }
 
 // Frescor do plano, pela ORDEM do ledger (não pelo relógio): described e approved só
-// valem depois do último fechamento (synced/failed) do mesmo plano, e approved só
-// depois do described mais recente. Aprovação de uso único.
+// valem depois do último fechamento (BATCH_CLOSE: synced/failed/aborted) do mesmo plano,
+// e approved só depois do described mais recente. Aprovação de uso único.
 export function planState(events, planId) {
   let closed = -1;
   let described = null;
   let approved = null;
   events.forEach((e, i) => {
     if (e.planId !== planId) return;
-    if (e.ev === "synced" || e.ev === "failed") closed = i;
+    if (BATCH_CLOSE.has(e.ev)) closed = i;
     else if (e.ev === "described") described = { i, e };
     else if (e.ev === "approved") approved = { i, e };
   });

@@ -20,7 +20,7 @@ CLI: `P="$CLAUDE_PLUGIN_ROOT/scripts/progress-cli.mjs"`. Toda chamada leva `--pr
 - Em `autonomy: autonomous`: só o Passo 1 e o relatório. O approve recusa sozinho nesse modo; não tente outro caminho.
 - Hora não confirmada vai vazia. Nunca invente número.
 - Se o adaptador falhar (exit ≠ 0 ou sem JSON), PARE: registre no `record` só o JSON que ele efetivamente devolveu — nunca componha `results` ou `remote_ref` à mão.
-- Se o hook `PreToolUse` negar uma ferramenta do tracker, ou qualquer comando da CLI falhar depois do approve, NÃO reabra o describe: PARE e informe que o lote `<planId>` ficou aberto e não deve ser reaprovado — fechar ou abortar esse lote é comando da CLI, fora desta skill (fica para a revisão seguinte).
+- Se o hook `PreToolUse` negar uma ferramenta do tracker, ou qualquer comando da CLI falhar depois do approve, NÃO reabra o describe: PARE e informe que o lote `<planId>` ficou aberto e não deve ser reaprovado. A saída é fechá-lo com `node "$P" abort --plan=<planId>`, só depois do aviso de reconciliação e com a confirmação do usuário (seção **Lote aberto — abortar**).
 </HARD-GATE>
 
 ## Passo 1 — Plano
@@ -73,7 +73,7 @@ Pergunte com AskUserQuestion: **aprovar**, **editar horas**, **incluir os inalca
 
 ## Passo 5 — Aprovar
 
-Antes de aprovar, confirme de novo que ao menos uma branch tem destino enviável (`anchor` presente ou `willCreate: true`); se nenhuma tiver, diga "nada enviável" e não rode o approve.
+Antes de aprovar, confirme de novo que ao menos uma branch tem destino enviável (`anchor` presente ou `willCreate: true`); se nenhuma tiver, diga "nada enviável" e não rode o approve. A CLI também recusa sozinha: sem destino enviável, o approve sai com "nada enviável" antes de gravar qualquer coisa (nem horas, nem permissão, nem aprovação).
 
 `node "$P" approve --plan=<planId> --hours='{"<key>": <horas>}' [mesmos filtros]`, só com as horas que o usuário confirmou. O approve grava o destino de cada branch exatamente como a tela mostrou (trocar o destino depois exige um plano novo) e emite a permissão de escrita que o gate `PreToolUse` exige, válida por 15 minutos e só para este servidor e este banco.
 
@@ -90,6 +90,15 @@ Antes de aprovar, confirme de novo que ao menos uma branch tem destino enviável
 ## Passo 8 — Relatório
 
 `node "$P" status`, e um resumo: sincronizados, falhas por registro e pulados (`skipped`, com o motivo).
+
+## Lote aberto — abortar
+
+Só quando o HARD-GATE mandou PARAR com o lote `<planId>` aberto: o `PreToolUse` negou uma ferramenta do tracker, ou um comando da CLI saiu com exit ≠ 0 depois do approve. Enquanto o lote estiver aberto, o approve recusa reaprovar o mesmo `planId`, e a recusa dele já aponta este caminho.
+
+1. **Aviso de reconciliação, antes de tudo.** Diga ao usuário: se o adaptador pode ter escrito algo deste lote (um `create_anchor` ou um `push` sem o `record` correspondente), essa escrita não ficou registrada no ledger, e o próximo sync reconcilia pela idempotência. O `push` leva a chave de idempotência do Progresso, e o adaptador não duplica o registro. O `create_anchor` do lote seguinte chega com `resolveFirst: true` e procura a tarefa pelo campo da branch antes de criar.
+2. **Confirmação do usuário.** Pergunte com AskUserQuestion: **abortar o lote** ou **manter aberto**. Sem a confirmação, não aborte.
+3. **Abortar.** Com a confirmação: `node "$P" abort --plan=<planId>`. O comando grava o fechamento do lote e apaga a permissão de escrita, e o gate `PreToolUse` volta a negar. Os itens continuam pendentes: nada vira sincronizado. Exit ≠ 0 (por exemplo, "não tem lote aberto") → PARE e mostre o stderr.
+4. **Recomeçar.** Só depois do abort um sync novo recomeça pelo Passo 1, com describe e approve novos.
 
 ## on-finish
 

@@ -1,12 +1,12 @@
 // scripts/lib/progress-sync.mjs — protocolo de sync do Progresso (ADR-015).
 // Núcleo vendor-neutral. Invariantes:
 //  - escrita registrada exige 'approved' FRESCO do mesmo planId, amarrado a {mcpServer, database};
-//  - 'approved' exige 'described' fresco; os dois caducam quando o lote fecha (synced/failed);
+//  - 'approved' exige 'described' fresco; os dois caducam quando o lote fecha (synced/failed/aborted);
 //  - toda escrita reconfere a configuração atual contra o que foi descrito e aprovado;
 //  - a autonomia vem do arquivo de estado; o argumento só restringe;
 //  - mensagens nunca interpolam valor vindo do adaptador.
 import {
-  appendEvent, fold, idempotencyKey, keyOf, pending, planIdOf, planState, readAnchors, readEvents, writeAnchor, PLAN_RE,
+  appendEvent, fold, idempotencyKey, keyOf, pending, planIdOf, planState, readAnchors, readEvents, writeAnchor, BATCH_CLOSE, PLAN_RE,
 } from "./progress-ledger.mjs";
 import { commitsInfo, existingCommits, isAncestor, patchIds, reachableSet } from "./progress-git.mjs";
 import { deriveTags, deriveType } from "./progress-classify.mjs";
@@ -174,15 +174,16 @@ export function buildPlan(ctx, { branch, includeUnreachable = false, light = fal
 }
 
 // Lote aberto de um planId (achado 2, rodada 2): os eventos CRUS depois do último
-// synced/failed daquele plano — NUNCA relativo à posição de um 'described' subsequente.
+// fechamento daquele plano — NUNCA relativo à posição de um 'described' subsequente.
 // planState() (usado por requireFresh) reseta 'approved' quando um describe mais novo
 // chega, o que é correto para frescor de CONFIG, mas errado como guarda de segurança:
 // describe é livre e repetível, então um describe extra reabriria uma aprovação que já
 // existe no lote. As funções abaixo escaneiam o array cru, ignoram qualquer describe no
-// meio, e só reconhecem o fechamento por synced/failed de verdade.
+// meio, e só reconhecem o fechamento de verdade: synced/failed ou aborted (Task 18b), o
+// mesmo BATCH_CLOSE do planState, para as duas leituras nunca divergirem.
 function lastClosedIndex(events, planId) {
   let idx = -1;
-  events.forEach((e, i) => { if (e.planId === planId && (e.ev === "synced" || e.ev === "failed")) idx = i; });
+  events.forEach((e, i) => { if (e.planId === planId && BATCH_CLOSE.has(e.ev)) idx = i; });
   return idx;
 }
 
@@ -247,20 +248,29 @@ export function approvePlan(ctx, planId, { hours = {}, branch, includeUnreachabl
   if (plan.planId !== planId) fail(`o plano mudou (atual ${plan.planId}) — gere o sync-plan de novo`);
   const events = readEvents(root);
   requireFresh(events, planId, cfg); // exige 'described' fresco e config batendo (frescor de CONFIG)
-  // Uma aprovação em aberto (ainda não fechada por synced/failed) não pode ser substituída
+  // Uma aprovação em aberto (ainda não fechada por synced/failed/aborted) não pode ser substituída
   // por outra: o destino amarrado (targets) do primeiro approve tem de continuar valendo até
   // o lote fechar — reaprovar no meio do caminho é a mesma classe de achado do PoC D (achado 2).
   // Escaneia o LOTE ABERTO cru (openBatchApproved), não o `approved` de planState: um
   // 'record describe' repetível não pode reabrir o que já foi aprovado (achado 2, rodada 2).
   if (openBatchApproved(events, planId)) {
-    // Achado 4 (rodada 3): a orientação anterior ("feche com record push") vira um beco
-    // sem saída quando um describe extra também travou anchor-request/create_anchor/push
-    // — a única saída garantida nesse caso é mudar o CONJUNTO de itens (commit ou nota
-    // novo muda o planId). Nenhum dado se perde: o lote em aberto continua no ledger.
-    fail(`o plano ${planId} já tem uma aprovação em aberto — prossiga o lote atual (anchor-request → create_anchor → push-request → record push); se os passos seguintes também estiverem travados, mude o conjunto de itens (um commit ou nota novo abre outro plano)`);
+    // Achado 4 (rodada 3): a orientação "feche com record push" vira beco sem saída quando um
+    // describe extra também travou anchor-request/create_anchor/push. Task 18b: a saída
+    // garantida passou a ser o abort do lote, que fecha sem sincronizar e apaga a permissão;
+    // depois dele, describe + approve do MESMO planId voltam a valer. Nenhum dado se perde:
+    // os itens continuam pendentes no ledger.
+    fail(`o plano ${planId} já tem uma aprovação em aberto — prossiga o lote atual (anchor-request → create_anchor → push-request → record push); se o lote travou (describe refeito, gate negou ou um passo falhou depois do approve), feche-o com abort --plan=${planId} e recomece pelo sync-plan`);
   }
   const keys = new Set(plan.items.map((i) => i.key));
   if (!keys.size) fail("plano vazio — nada a aprovar");
+  // Task 18b: sem nenhum destino enviável (âncora presente ou tarefa a criar), o lote não é
+  // aprovado. A recusa vem ANTES de qualquer gravação: nenhum 'time', nenhuma permissão de
+  // escrita, nenhum 'approved'. Branch protegida sem âncora, branch só com notas (sem commit
+  // representante) e item sem branch não contam como destino. `willCreate` sai do buildPlan
+  // mesmo com light: true.
+  if (!plan.branches.some((b) => b.anchor || b.willCreate)) {
+    fail(`nada enviável: nenhuma branch do plano ${planId} tem destino no tracker (âncora existente ou tarefa a criar) — os itens continuam pendentes e nenhuma aprovação foi registrada`);
+  }
   if (!hours || typeof hours !== "object" || Array.isArray(hours)) fail("--hours deve ser um objeto JSON");
   for (const [k, h] of Object.entries(hours)) {
     if (!keys.has(k)) fail("--hours tem uma key fora do plano");
@@ -282,6 +292,27 @@ export function approvePlan(ctx, planId, { hours = {}, branch, includeUnreachabl
   appendEvent(root, { ev: "approved", planId, mcpServer: cfg.mcpServer, database: cfg.expect.database, keys: [...keys], targets });
   if (Object.keys(plan.timingFloors).length) { try { pruneStamps(root, plan.timingFloors); } catch { /* poda é best-effort */ } }
   return { ok: true, planId, items: keys.size };
+}
+
+// Task 18b: fecha um lote aberto SEM sincronizar. É a saída do lote travado: um describe
+// refeito invalida o 'approved' (planState) e o approve recusa reaprovar enquanto o lote
+// segue aberto (openBatchApproved). Não exige autonomia supervised, porque só reduz privilégio.
+// Ordem: o evento ANTES de apagar a permissão.
+//  - appendEvent falhou: nada é apagado, o lote segue aberto e a permissão do approve continua
+//    valendo para ele (estado de antes, consistente); o erro sai com exit ≠ 0.
+//  - clearPermit não conseguiu remover (ele engole o erro): a permissão órfã é inofensiva,
+//    porque o gate relê o ledger e o planState trata 'aborted' como fechamento — sem 'approved'
+//    vigente, nega.
+export function abortPlan(ctx, planId) {
+  const { root, cfg } = ctx;
+  if (!cfg.enabled) fail("tracker desligado");
+  if (!PLAN_RE.test(String(planId))) fail("--plan inválido");
+  if (!openBatchApproved(readEvents(root), planId)) {
+    fail(`o plano ${planId} não tem lote aberto com aprovação — nada a abortar`);
+  }
+  appendEvent(root, { ev: "aborted", planId });
+  clearPermit(root); // o lote fechou: a próxima escrita exige describe e approve novos
+  return { ok: true, planId };
 }
 
 export function recordResult(ctx, planId, op, result) {

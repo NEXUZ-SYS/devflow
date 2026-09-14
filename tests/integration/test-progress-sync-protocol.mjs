@@ -3,11 +3,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { contextPaths } from "../../scripts/lib/context-paths.mjs";
 import { appendEvent, readEvents } from "../../scripts/lib/progress-ledger.mjs";
+import { readPermit } from "../../scripts/lib/tracker-gate.mjs";
 import { withoutInheritedGitEnv } from "../helpers/git-env.mjs";
 
 const REPO = resolve(import.meta.dirname, "../..");
@@ -579,5 +580,162 @@ describe("on-finish", () => {
     assert.deepEqual(json(run(d, ["on-finish", "--autonomy=supervised"])), { action: "sync", pending: 1 });
     assert.equal(json(run(d, ["on-finish", "--branch=outra"])).action, "noop");
     assert.equal(run(d, ["on-finish", "--autonomy=yolo"]).status, 1);
+  });
+});
+
+// --- Task 18b: fechar e abortar lote na CLI (enforcement mecânico do "nada enviável") ---
+
+const PERMIT = (d) => join(contextPaths(d).progress, "write-permit.json");
+const LEDGER = (d) => join(contextPaths(d).progress, "ledger.jsonl");
+const ledgerText = (d) => (existsSync(LEDGER(d)) ? readFileSync(LEDGER(d), "utf8") : "");
+
+describe("Task 18b — approve recusa lote sem destino enviável", () => {
+  it("branch protegida sem âncora: recusa 'nada enviável' ANTES de gravar — sem time, sem permissão, sem approved", () => {
+    const d = repo();
+    g(d, "checkout", "-q", "main");
+    commit(d, "a.txt", "fix: direto na main");
+    const plan = described(d);
+    assert.deepEqual(plan.branches.map((b) => [b.branch, b.anchor, b.willCreate]), [["main", null, false]]);
+    const antes = ledgerText(d);
+    const r = run(d, ["approve", `--plan=${plan.planId}`]);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /nada enviável/);
+    assert.ok(r.stderr.includes(plan.planId), "a mensagem cita o planId validado");
+    assert.equal(ledgerText(d), antes, "o ledger não mudou: a recusa vem antes de qualquer appendEvent");
+    assert.equal(count(d, "time") + count(d, "approved"), 0);
+    assert.equal(readPermit(d), null, "nenhuma permissão de escrita emitida");
+    assert.equal(existsSync(PERMIT(d)), false);
+  });
+
+  it("branch só com nota (sem representante) e item sem branch: recusa 'nada enviável' sem gravar nada", () => {
+    const d = repo();
+    assert.equal(run(d, ["note", "--title=Pesquisa na branch"]).status, 0);
+    appendEvent(d, { ev: "note", id: "11111111-2222-3333-4444-555555555555", title: "Sem branch" });
+    const plan = described(d);
+    assert.equal(plan.items.length, 2);
+    assert.deepEqual(plan.branches.map((b) => [b.branch, b.anchor, b.willCreate]), [["fix/desconto", null, false]], "item sem branch não vira destino");
+    const antes = ledgerText(d);
+    const r = run(d, ["approve", `--plan=${plan.planId}`]);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /nada enviável/);
+    assert.equal(ledgerText(d), antes, "nenhum evento gravado");
+    assert.equal(readPermit(d), null, "nenhuma permissão de escrita emitida");
+  });
+
+  it("uma branch enviável e outra protegida: continua aprovável (a recusa é do lote inteiro, não por branch)", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: a"); // fix/desconto → VAI CRIAR
+    g(d, "checkout", "-q", "main");
+    commit(d, "b.txt", "fix: direto na main"); // main → protegida, sem destino
+    const plan = described(d);
+    assert.deepEqual(plan.branches.map((b) => [b.branch, b.willCreate]), [["fix/desconto", true], ["main", false]]);
+    assert.equal(json(run(d, ["approve", `--plan=${plan.planId}`])).items, 2);
+    assert.equal(readPermit(d)?.planId, plan.planId);
+    assert.equal(count(d, "approved"), 1);
+  });
+});
+
+describe("Task 18b — abort fecha o lote aberto", () => {
+  it("abort sem lote aberto recusa sem gravar nem apagar permissão: antes do approve, plano sem aprovação e lote já fechado por record push", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: a");
+    const plan = described(d);
+    let antes = ledgerText(d);
+    const r1 = run(d, ["abort", `--plan=${plan.planId}`]);
+    assert.equal(r1.status, 1, r1.stderr);
+    assert.match(r1.stderr, /não tem lote aberto/);
+    assert.equal(ledgerText(d), antes, "antes do approve: nada gravado");
+
+    const preq = toPush(d, plan);
+    antes = ledgerText(d);
+    const r2 = run(d, ["abort", "--plan=fedcba9876543210"]);
+    assert.equal(r2.status, 1, r2.stderr);
+    assert.match(r2.stderr, /não tem lote aberto/);
+    assert.equal(ledgerText(d), antes, "outro plano, sem lote aberto: nada gravado");
+    assert.equal(readPermit(d)?.planId, plan.planId, "a recusa não apaga a permissão do lote aprovado");
+
+    assert.equal(record(d, plan.planId, "push", { op: "push", results: [{ key: preq.items[0].key, remote_ref: "fake:record:1" }] }).status, 0);
+    antes = ledgerText(d);
+    const r3 = run(d, ["abort", `--plan=${plan.planId}`]);
+    assert.equal(r3.status, 1, r3.stderr);
+    assert.match(r3.stderr, /não tem lote aberto/);
+    assert.equal(ledgerText(d), antes, "lote já fechado por record push: nada gravado");
+    assert.equal(count(d, "aborted"), 0);
+  });
+
+  it("abort destrava o lote travado por describe refeito: grava 'aborted', apaga a permissão, itens seguem pendentes; o lote abortado recusa anchor-request, push-request e record", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: a");
+    const plan = described(d);
+    json(run(d, ["approve", `--plan=${plan.planId}`]));
+    assert.equal(readPermit(d)?.planId, plan.planId);
+    // A trava do checkpoint 3: o describe refeito invalida o approved e o approve recusa reaprovar.
+    assert.equal(record(d, plan.planId, "describe", DESCRIBE).status, 0);
+    assert.equal(run(d, ["anchor-request", `--plan=${plan.planId}`]).status, 1, "o passo seguinte travou");
+    const travado = run(d, ["approve", `--plan=${plan.planId}`]);
+    assert.equal(travado.status, 1);
+    assert.match(travado.stderr, /já tem uma aprovação em aberto/);
+    assert.ok(travado.stderr.includes(`abort --plan=${plan.planId}`), "a recusa aponta o abort como saída");
+    assert.doesNotMatch(travado.stderr, /mude o conjunto de itens/, "a saída antiga (mudar o conjunto de itens) deixou de ser a orientação");
+
+    assert.deepEqual(json(run(d, ["abort", `--plan=${plan.planId}`])), { ok: true, planId: plan.planId });
+    assert.equal(count(d, "aborted"), 1);
+    assert.equal(readPermit(d), null, "a permissão de escrita foi apagada");
+    assert.equal(existsSync(PERMIT(d)), false);
+    const st = json(run(d, ["status"]));
+    assert.deepEqual([st.pending, st.synced], [1, 0], "abortar não sincroniza nada");
+
+    const antes = ledgerText(d);
+    for (const cmd of ["anchor-request", "push-request"]) {
+      const r = run(d, [cmd, `--plan=${plan.planId}`]);
+      assert.equal(r.status, 1, cmd);
+      assert.match(r.stderr, /sem 'described' válido/, cmd);
+    }
+    assert.equal(record(d, plan.planId, "create_anchor", { op: "create_anchor", branch: "fix/desconto", anchor: { work_item: "fake:task:7", path: [], sprint: null } }).status, 1, "record create_anchor");
+    assert.equal(record(d, plan.planId, "push", { op: "push", results: [{ key: plan.items[0].key, remote_ref: "fake:record:1" }] }).status, 1, "record push");
+    assert.equal(ledgerText(d), antes, "nenhum passo do lote abortado gravou nada");
+    assert.equal(count(d, "synced") + count(d, "failed"), 0);
+    assert.equal(run(d, ["abort", `--plan=${plan.planId}`]).status, 1, "o lote já está fechado: abortar de novo recusa");
+  });
+
+  it("depois do abort, record describe + resolve + approve do mesmo planId voltam a funcionar e o lote sincroniza", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: a");
+    const plan = described(d);
+    json(run(d, ["approve", `--plan=${plan.planId}`]));
+    assert.equal(record(d, plan.planId, "describe", DESCRIBE).status, 0); // trava o lote
+    json(run(d, ["abort", `--plan=${plan.planId}`]));
+    assert.equal(described(d).planId, plan.planId, "mesmo conjunto de itens: mesmo planId");
+    const res = record(d, plan.planId, "resolve", { op: "resolve", branch: "fix/desconto", anchor: null });
+    assert.equal(res.status, 0, `resolve antes do approve do ciclo novo volta a valer: ${res.stderr}`);
+    const preq = toPush(d, plan); // approve + anchor-request + create_anchor + push-request
+    assert.equal(readPermit(d)?.planId, plan.planId, "o approve novo emite a permissão de novo");
+    assert.equal(preq.items.length, 1);
+    assert.equal(record(d, plan.planId, "push", { op: "push", results: [{ key: preq.items[0].key, remote_ref: "fake:record:1" }] }).status, 0);
+    assert.equal(json(run(d, ["status"])).synced, 1);
+  });
+
+  it("anchor_pending e push_pending do lote abortado ficam fora do ciclo seguinte: sem anchor-request e push-request novos, create_anchor e record push recusam", () => {
+    const d = repo();
+    commit(d, "a.txt", "fix: a"); // fix/desconto — nunca ganha âncora
+    g(d, "checkout", "-q", "-b", "fix/y", "main");
+    commit(d, "b.txt", "fix: b"); // fix/y — ganha âncora no lote que será abortado
+    const plan = described(d);
+    json(run(d, ["approve", `--plan=${plan.planId}`]));
+    assert.equal(json(run(d, ["anchor-request", `--plan=${plan.planId}`])).requests.length, 2);
+    assert.equal(record(d, plan.planId, "create_anchor", { op: "create_anchor", branch: "fix/y", anchor: { work_item: "fake:task:9", path: [], sprint: null } }).status, 0);
+    const yItem = json(run(d, ["push-request", `--plan=${plan.planId}`])).items.find((i) => i.work_item === "fake:task:9");
+    assert.ok(yItem, "fix/y liberada para push no lote que será abortado");
+    json(run(d, ["abort", `--plan=${plan.planId}`]));
+    // Ciclo seguinte do mesmo planId: describe + approve, SEM anchor-request nem push-request novos.
+    described(d);
+    json(run(d, ["approve", `--plan=${plan.planId}`]));
+    const ca = record(d, plan.planId, "create_anchor", { op: "create_anchor", branch: "fix/desconto", anchor: { work_item: "fake:task:666", path: [], sprint: null } });
+    assert.equal(ca.status, 1);
+    assert.match(ca.stderr, /anchor-request/);
+    const push = record(d, plan.planId, "push", { op: "push", results: [{ key: yItem.key, remote_ref: "fake:record:1" }] });
+    assert.equal(push.status, 1);
+    assert.match(push.stderr, /push-request não liberou/);
+    assert.equal(count(d, "synced") + count(d, "failed"), 0);
   });
 });

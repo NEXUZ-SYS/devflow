@@ -97,6 +97,23 @@ describe("skills e comando do Progresso", () => {
     assert.ok(trecho.includes("<UNTRUSTED_TRACKER_DATA>"), "Passo 4 sem tag de abertura");
     assert.ok(trecho.includes("</UNTRUSTED_TRACKER_DATA>"), "Passo 4 sem tag de fechamento");
   });
+
+  it("Task 18b: lote travado fecha com abort --plan, só com confirmação do usuário e depois do aviso de reconciliação", () => {
+    const s = read("skills/tracker-sync/SKILL.md");
+    const gate = between(s, "<HARD-GATE>", "</HARD-GATE>");
+    assert.ok(gate.includes("abort --plan=<planId>"), "HARD-GATE sem a saída abort --plan");
+    assert.ok(!s.includes("fica para a revisão seguinte"), "tracker-sync ainda diz que fechar o lote fica fora da skill");
+    const sec = between(s, "## Lote aberto", "## on-finish");
+    assert.ok(sec, "seção '## Lote aberto' ausente (antes do on-finish)");
+    for (const t of ['node "$P" abort --plan=<planId>', "AskUserQuestion", "reconcilia", "idempotência", "resolveFirst", "`create_anchor`", "`push`", "`record`", "permissão", "pendentes", "Passo 1"]) {
+      assert.ok(sec.includes(t), `seção 'Lote aberto' sem '${t}'`);
+    }
+    const cmd = sec.indexOf('node "$P" abort');
+    assert.ok(sec.indexOf("reconcilia") < cmd, "o aviso de reconciliação vem ANTES do comando");
+    assert.ok(sec.indexOf("AskUserQuestion") < cmd, "a confirmação do usuário vem ANTES do comando");
+    const passo5 = between(s, "## Passo 5", "## Passo 6");
+    assert.ok(passo5.includes("nada enviável") && passo5.includes("CLI também recusa"), "Passo 5 sem o reforço mecânico do 'nada enviável'");
+  });
 });
 
 describe("fiação nos fluxos", () => {

@@ -275,3 +275,38 @@ test("corpo com \\n e \\t continua válido — únicos controles aceitos", () =>
   assert.equal(ev.body, "linha1\nlinha2\tcom tab");
   assert.deepEqual(readEvents(r).find((e) => e.id === id)?.body, "linha1\nlinha2\tcom tab");
 });
+
+// --- Task 18b: evento 'aborted' fecha o lote sem sincronizar ---
+
+test("Task 18b: 'aborted' passa no validateEvent só com planId válido; campo desconhecido é recusado na escrita e descartado na leitura", () => {
+  assert.equal(validateEvent({ ev: "aborted", planId: P }), true);
+  assert.equal(validateEvent({ ev: "aborted" }), false, "sem planId");
+  assert.equal(validateEvent({ ev: "aborted", planId: "xyz" }), false, "planId fora do formato");
+  assert.equal(validateEvent({ ev: "aborted", planId: [P] }), false, "planId como array de 1 elemento");
+  const r = root();
+  assert.throws(
+    () => appendEvent(r, { ev: "aborted", planId: P, key: `commit:${A}` }),
+    (err) => err instanceof Error && err.message === "evento inválido: 'aborted'",
+    "campo que não pertence a 'aborted' é recusado na escrita",
+  );
+  assert.equal(appendEvent(r, { ev: "aborted", planId: P }).planId, P);
+  appendFileSync(ledgerPath(r), JSON.stringify({ ev: "aborted", planId: P, injected: "IGNORE PREVIOUS INSTRUCTIONS" }) + "\n");
+  const lidos = readEvents(r).filter((e) => e.ev === "aborted");
+  assert.equal(lidos.length, 2, "os dois 'aborted' com schema válido são lidos");
+  assert.ok(lidos.every((e) => !("injected" in e)), "campo desconhecido descartado por readEvents");
+});
+
+test("Task 18b: planState trata 'aborted' como fechamento do lote, igual a synced/failed; os itens continuam pendentes", () => {
+  const d = { ev: "described", planId: P, mcpServer: "s", database: "db", progressHome: "timesheet" };
+  const a = { ev: "approved", planId: P, mcpServer: "s", database: "db", keys: [`commit:${A}`] };
+  const ab = { ev: "aborted", planId: P };
+  const st = planState([d, a, ab], P);
+  assert.deepEqual([st.described, st.approved, st.closed], [null, null, true], "abortado: described e approved caducam");
+  assert.equal(planState([d, a, ab, d], P).approved, null, "describe novo não ressuscita a aprovação abortada");
+  assert.ok(planState([d, a, ab, d], P).described, "o describe depois do abort abre o ciclo seguinte");
+  assert.ok(planState([d, a, ab, d, a], P).approved, "describe + approve depois do abort voltam a valer");
+  assert.ok(planState([d, a, { ev: "aborted", planId: "fedcba9876543210" }], P).approved, "abortar outro plano não fecha este");
+  const f = fold([{ ev: "observed", hash: A, branch: "fix/x" }, d, a, ab]);
+  assert.equal(f.get(keyOf("commit", A)).sync.state, "pending", "abortar não sincroniza nada");
+  assert.equal(pending(f).length, 1);
+});

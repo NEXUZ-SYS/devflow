@@ -3,7 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, symlinkSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, relative } from "node:path";
 import { contextPaths } from "../../scripts/lib/context-paths.mjs";
@@ -549,5 +549,24 @@ describe("correção — rodada 4", () => {
       assert.equal(JSON.parse(out || "null")?.hookSpecificOutput?.permissionDecision, "deny", `${tool}: ${JSON.stringify(out)}`);
       assert.match(JSON.parse(out).hookSpecificOutput.permissionDecisionReason, /mapa do tracker ausente ou inválido/, tool);
     }
+  });
+});
+
+// --- Task 18b: abort fecha o lote e o gate real volta a negar ---
+
+describe("Task 18b — abort", () => {
+  it("abort fecha o lote aprovado: apaga a permissão e o hook nega; restaurar a permissão à mão (órfã, como se o clearPermit falhasse) continua negando", () => {
+    const d = project();
+    const plan = approve(d);
+    const permitPath = join(contextPaths(d).progress, "write-permit.json");
+    const permitText = readFileSync(permitPath, "utf8");
+    assert.equal(gate(d, "mcp__fake-mcp__create_record"), "allow", "lote aprovado: a escrita passa");
+    assert.deepEqual(ok(cli(d, ["abort", `--plan=${plan.planId}`])), { ok: true, planId: plan.planId });
+    assert.equal(existsSync(permitPath), false, "o abort apagou a permissão");
+    assert.equal(gate(d, "mcp__fake-mcp__create_record"), "deny", "sem permissão, o gate nega");
+    writeFileSync(permitPath, permitText); // permissão órfã, ainda dentro dos 15 min
+    const out = JSON.parse(gateOut(d, "mcp__fake-mcp__create_record"));
+    assert.equal(out.hookSpecificOutput.permissionDecision, "deny", "o gate relê o ledger: lote abortado não está aprovado");
+    assert.match(out.hookSpecificOutput.permissionDecisionReason, /não está aprovado/);
   });
 });

@@ -11,7 +11,7 @@ import { mcpServerNames } from "./lib/mcp-config.mjs";
 import { fold, readEvents, statusOf } from "./lib/progress-ledger.mjs";
 import { progressRoot, setGitTimeout, trackedRuntime, worktreeRoot } from "./lib/progress-git.mjs";
 import { addEntry, enrichCommit, enrichFromWorkflow } from "./lib/progress-local.mjs";
-import { anchorRequest, approvePlan, buildPlan, onFinish, pushRequest, recordResult } from "./lib/progress-sync.mjs";
+import { abortPlan, anchorRequest, approvePlan, buildPlan, onFinish, pushRequest, recordResult } from "./lib/progress-sync.mjs";
 import { setMarker, timingEnvAllows } from "./lib/progress-timing.mjs";
 import { loadMap, resolveMap } from "./lib/tracker-map.mjs";
 
@@ -34,7 +34,7 @@ export function parseArgs(argv) {
 // Chamados por hooks: nunca falham e têm limite interno de tempo.
 const FROM_HOOKS = new Set(["enrich-auto", "timing-mark"]);
 // Exigem tracker.enabled: true.
-const WRITES = new Set(["enrich", "enrich-auto", "note", "milestone", "daily", "approve", "record", "anchor-request", "push-request"]);
+const WRITES = new Set(["enrich", "enrich-auto", "note", "milestone", "daily", "approve", "record", "anchor-request", "push-request", "abort"]);
 // Não tocam o diretório do Progresso: dispensam a checagem de runtime versionado.
 const NO_LEDGER = new Set(["mcp-servers", "resolve-map"]);
 
@@ -89,6 +89,8 @@ export const HANDLERS = {
   record: (ctx, a) => recordResult(syncCtx(ctx), need(a, "plan"), need(a, "op"), readResult(a)),
   "anchor-request": (ctx, a) => anchorRequest(syncCtx(ctx), need(a, "plan")),
   "push-request": (ctx, a) => pushRequest(syncCtx(ctx), need(a, "plan")),
+  // Fecha o lote aberto sem sincronizar (Task 18b): exige lote aberto com 'approved' e apaga a permissão.
+  abort: (ctx, a) => abortPlan(syncCtx(ctx), need(a, "plan")),
   "on-finish": (ctx, a) => onFinish(syncCtx(ctx), { autonomy: opt(a.autonomy), branch: optBranch(a) }),
   // Roda também com o tracker desligado: é o caminho que DESLIGA o marcador.
   "timing-mark": (ctx) => {
