@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { resolve, join } from "node:path";
-import { distributableFiles, genFromWorkingTree } from "../../scripts/lib/gen-known-hashes.mjs";
+import { distributableFiles, genFromWorkingTree, trackerFiles, indexedFiles } from "../../scripts/lib/gen-known-hashes.mjs";
 import { hashFile } from "../../scripts/lib/provenance-sync.mjs";
 
 const REPO = resolve(import.meta.dirname, "../..");
@@ -65,5 +65,20 @@ describe("relocação das skills de perfil e o registry", () => {
     const sob = (p) => files.filter((f) => f.startsWith(join("assets", "skills", "profiles", p))).length;
     assert.equal(sob("odoo"), 16, "odoo: 3 skills (SKILL.md + references)");
     assert.equal(sob("nxz"), 4, "nxz: odoo-nxz-overlay (SKILL.md + 3 references)");
+  });
+});
+
+describe("família do tracker (ADR-015)", () => {
+  it("assets/tracker/** entra em indexedFiles, e só .yaml/.sh", () => {
+    const f = trackerFiles(REPO);
+    assert.ok(f.some((x) => x.endsWith(join("hooks", "devflow-progress-hook.sh"))), "o shim é indexado");
+    assert.ok(f.every((x) => x.endsWith(".yaml") || x.endsWith(".sh")));
+    const all = indexedFiles(REPO);
+    assert.ok(f.every((x) => all.includes(x)), "a família entra em indexedFiles");
+  });
+
+  it("o hash do shim entra no set gerado", () => {
+    const shim = join(REPO, "assets", "tracker", "hooks", "devflow-progress-hook.sh");
+    assert.ok(genFromWorkingTree(REPO).has(hashFile(shim)));
   });
 });

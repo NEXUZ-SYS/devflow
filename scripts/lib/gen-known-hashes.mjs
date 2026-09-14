@@ -55,9 +55,18 @@ export function scaffoldFiles(pluginRoot) {
   return out.filter((f) => f.endsWith(".yml") || f.endsWith(".sh") || f.endsWith(".mjs"));
 }
 
-// União das duas famílias — é isto que entra no known-hashes.json.
+// Artefatos do tracker (ADR-015): assets/tracker/** (.yaml do mapa + .sh do shim).
+// Walk separado pelo mesmo motivo de scaffoldFiles: ampliar o filtro de
+// distributableFiles() arrastaria os scripts de skills/** para o registry.
+export function trackerFiles(pluginRoot) {
+  const out = [];
+  walk(pluginRoot, join("assets", "tracker"), out);
+  return out.filter((f) => f.endsWith(".yaml") || f.endsWith(".sh"));
+}
+
+// União das famílias — é isto que entra no known-hashes.json.
 export function indexedFiles(pluginRoot) {
-  return [...distributableFiles(pluginRoot), ...scaffoldFiles(pluginRoot)];
+  return [...distributableFiles(pluginRoot), ...scaffoldFiles(pluginRoot), ...trackerFiles(pluginRoot)];
 }
 
 export function genFromWorkingTree(pluginRoot) {
