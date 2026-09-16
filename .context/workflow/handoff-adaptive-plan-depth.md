@@ -1,6 +1,6 @@
 # Handoff — profundidade adaptativa dos planos (feature/adaptive-plan-depth)
 
-> **Estado:** PREVC fase P, no Step 2 (brainstorming) do `devflow:prevc-planning`. Seções 1 a 5 aprovadas (sessão 3). Spec escrito em `docs/superpowers/specs/2026-09-16-adaptive-plan-depth-design.md`, revisado pelo arquiteto no Step 3 (REVISE com 18 achados, todos incorporados) e aguardando revisão do usuário. Depois: Step 3.5 (ADR-016) e `writing-plans`.
+> **Estado:** PREVC fase P, Step 5 (handoff ao dotcontext). Spec aprovado (`docs/superpowers/specs/2026-09-16-adaptive-plan-depth-design.md`), ADR-016 criada (audit 13/13), plano escrito com a profundidade adaptativa aplicada à mão (`docs/superpowers/plans/2026-09-16-adaptive-plan-depth.md`, 13 tarefas, mapa aprovado pelo usuário em 2026-09-16). Próximo: vincular o plano no dotcontext, gate da fase P e avanço para R.
 > **Worktree:** `.claude/worktrees/feature+adaptive-plan-depth` · **Branch:** `feature/adaptive-plan-depth`, criada de `origin/main` (`e1552d9`).
 > **Escala:** MEDIUM · **Autonomia:** supervised · **Modo:** Full.
 > **Workflow ativo:** `adaptive-plan-depth`, iniciado por `workflow-init` em 2026-09-15 (estado em `.context/runtime/workflows/prevc.json`, fora do git).
@@ -15,7 +15,7 @@
    /devflow retome o handoff .context/workflow/handoff-adaptive-plan-depth.md
    ```
 
-3. A sessão deve continuar no Step 2 do `devflow:prevc-planning`, na revisão do spec pelo usuário. O spec é a fonte de verdade do design; as seções abaixo são o histórico do brainstorming e o spec prevalece onde divergir (a revisão do arquiteto mudou, por exemplo: execução em blocos por modo, gate nunca vira worker do AO, CLIs novos pela regra SI-1, `--require-map`).
+3. A sessão deve continuar no Step 2 do `devflow:prevc-planning`, no Step 5 do planning (handoff ao dotcontext) ou, se já feito, na fase R revisando o plano. O spec é a fonte de verdade do design; as seções abaixo são o histórico do brainstorming e o spec prevalece onde divergir (a revisão do arquiteto mudou, por exemplo: execução em blocos por modo, gate nunca vira worker do AO, CLIs novos pela regra SI-1, `--require-map`).
 
 **Modo Full, resolvido na sessão 2:** o handoff original nasceu Lite porque o dotcontext MCP estava preso ao projeto real. Numa sessão iniciada neste worktree o MCP aponta para o DevFlow; `workflow-status` confirmou que não havia workflow aqui (o `feature/traceability-progress-integration` do checkout principal vive no `.context/runtime/` dele, que é gitignored e não é compartilhado entre worktrees) e o `workflow-init` rodou.
 

@@ -301,6 +301,7 @@ parsePlan(markdown) → { map, contextLine, approvalLine, tasks }
 checkPlan(markdown, { depth = 'adaptive', requireMap = false, autonomy, endOfExecution = false }) →
   { legacy: boolean, tasks: [{ task, level, targetLevel, strict }], findings: [{ code, task, message }] }
 extractTask(markdown, taskId) → string | null   // taskId no formato 'Task 4'
+planBlocks(markdown) → { tasks: string[], gate: string | null }[]   // blocos da fase E
 ```
 
 - **Blocos cercados seguem o CommonMark.** A abertura é uma linha com 3 ou mais crases ou
@@ -318,11 +319,15 @@ extractTask(markdown, taskId) → string | null   // taskId no formato 'Task 4'
 plan-depth-check.mjs check <plano.md> [--depth=adaptive|full] [--require-map]
                                       [--autonomy=supervised|assisted|autonomous] [--end-of-execution]
 plan-depth-check.mjs extract <plano.md> <taskId>
+plan-depth-check.mjs blocks <plano.md>
 ```
 
 - `check` imprime o resultado de `checkPlan` em JSON. Saída 0 sem achados, 1 com achados, 2
   para uso errado ou arquivo ilegível.
 - `extract` imprime o corpo da tarefa. Saída 1 quando a tarefa não existe.
+- `blocks` imprime `planBlocks` em JSON: um bloco fecha depois de cada tarefa de gate com
+  tarefa em esboço dependendo dela. Adicionado no plano: calcular os blocos em prosa seria a
+  regra de ordem que a skill não pode conter.
 
 #### Regras
 
