@@ -297,9 +297,9 @@ verificador confere a consistência do markdown. Não avalia sinais.
 #### API — `scripts/lib/plan-depth-check.mjs`
 
 ```js
-parsePlan(markdown) → { map, contextLine, approvalLine, tasks }
+parsePlan(markdown) → { map: { contextLine, approvalLine, rows } | null, tasks, headingIssues }
 checkPlan(markdown, { depth = 'adaptive', requireMap = false, autonomy, endOfExecution = false }) →
-  { legacy: boolean, tasks: [{ task, level, targetLevel, strict }], findings: [{ code, task, message }] }
+  { legacy: boolean, tasks: [{ task, level, targetLevel, strict, gate, unlockedBy }], findings: [{ code, task, message }] }
 extractTask(markdown, taskId) → string | null   // taskId no formato 'Task 4'
 planBlocks(markdown) → { tasks: string[], gate: string | null }[]   // blocos da fase E
 ```
@@ -699,6 +699,9 @@ falhar, a regra de decisão volta para discussão antes do merge.
   partir do MEDIUM, mas o `scaling.js` do dotcontext só inclui C no LARGE (MEDIUM =
   `['P','R','E','V']`). Por isso o `workflow-status` deste workflow mostra
   `C: skipped — Not required for scale MEDIUM`.
+
+O contrato detalhado de cada função (tipos de `Task`, `MapRow`, erros) está no plano:
+`docs/superpowers/plans/2026-09-16-adaptive-plan-depth.md`, Tasks 1 a 7.
 
 ## Mapa de arquivos
 
