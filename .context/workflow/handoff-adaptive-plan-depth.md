@@ -1,9 +1,10 @@
 # Handoff — profundidade adaptativa dos planos (feature/adaptive-plan-depth)
 
-> **Estado:** PREVC fase P, no Step 2 (brainstorming) do `devflow:prevc-planning`. O design está na Seção 1 de 5, aguardando aval do usuário.
+> **Estado:** PREVC fase P, no Step 2 (brainstorming) do `devflow:prevc-planning`. Seções 1 a 5 aprovadas (sessão 3). Spec escrito em `docs/superpowers/specs/2026-09-16-adaptive-plan-depth-design.md`, revisado pelo arquiteto no Step 3 (REVISE com 18 achados, todos incorporados) e aguardando revisão do usuário. Depois: Step 3.5 (ADR-016) e `writing-plans`.
 > **Worktree:** `.claude/worktrees/feature+adaptive-plan-depth` · **Branch:** `feature/adaptive-plan-depth`, criada de `origin/main` (`e1552d9`).
-> **Escala:** MEDIUM · **Autonomia:** supervised · **Modo:** Lite (ver "Por que Lite" abaixo).
-> **Data:** 2026-09-15.
+> **Escala:** MEDIUM · **Autonomia:** supervised · **Modo:** Full.
+> **Workflow ativo:** `adaptive-plan-depth`, iniciado por `workflow-init` em 2026-09-15 (estado em `.context/runtime/workflows/prevc.json`, fora do git).
+> **Data:** 2026-09-16 (atualizado na sessão 3).
 
 ## Como retomar nesta janela
 
@@ -14,9 +15,9 @@
    /devflow retome o handoff .context/workflow/handoff-adaptive-plan-depth.md
    ```
 
-3. A sessão deve continuar no Step 2 do `devflow:prevc-planning`, apresentando a Seção 2 do design (ou reapresentando a Seção 1, se o usuário pedir ajuste).
+3. A sessão deve continuar no Step 2 do `devflow:prevc-planning`, na revisão do spec pelo usuário. O spec é a fonte de verdade do design; as seções abaixo são o histórico do brainstorming e o spec prevalece onde divergir (a revisão do arquiteto mudou, por exemplo: execução em blocos por modo, gate nunca vira worker do AO, CLIs novos pela regra SI-1, `--require-map`).
 
-**Por que Lite:** o handoff foi gerado de uma sessão cujo dotcontext MCP estava preso ao repositório projeto real, que tem outro workflow ativo. Numa sessão iniciada aqui, o MCP passa a apontar para o DevFlow e o modo Full fica disponível. Antes de rodar `workflow-init`, confira com `workflow-status` que não existe workflow ativo neste repositório, porque o checkout principal tem o `feature/traceability-progress-integration` em andamento (o estado fica em `.context/runtime/`, que é ignorado pelo git e não é compartilhado entre worktrees).
+**Modo Full, resolvido na sessão 2:** o handoff original nasceu Lite porque o dotcontext MCP estava preso ao projeto real. Numa sessão iniciada neste worktree o MCP aponta para o DevFlow; `workflow-status` confirmou que não havia workflow aqui (o `feature/traceability-progress-integration` do checkout principal vive no `.context/runtime/` dele, que é gitignored e não é compartilhado entre worktrees) e o `workflow-init` rodou.
 
 ## O problema
 
@@ -39,6 +40,8 @@ O DevFlow delega o plano ao `superpowers:writing-plans`, que exige código compl
 | 5 | Projeto sem sinais de contexto | Padrão contrato. A IA sobe para completo quando o próprio pedido toca tema crítico (autenticação, isolamento de dados, criptografia, migração, pagamentos), e o plano registra que decidiu sem contexto |
 | 6 | Rollout | Ligada por padrão, com `planning.depth: full` no `.devflow.yaml` como escape. Entra no CHANGELOG como mudança de comportamento |
 | 7 | Abordagem | **A agora, B depois**: inferir dos artefatos existentes com uma lib de decisão, e a lib já lê um campo opcional de criticidade para quem quiser declarar |
+| 8 | Quem aprova o bloco detalhado na fase E em assisted | O usuário (assisted promete humano em P e R, e o bloco é plano que ninguém leu) |
+| 9 | Profundidade no SMALL | Varia por tarefa, com a mesma regra (SMALL é ajuste pouco maior que um bug e não precisa de plano detalhado). Risco aceito: SMALL não tem fase R, então em assisted/autonomous ninguém revisa o nível |
 
 ### Abordagens descartadas
 
@@ -47,7 +50,7 @@ O DevFlow delega o plano ao `superpowers:writing-plans`, que exige código compl
 
 ## Design
 
-### Seção 1 — Os três níveis (apresentada, aguardando aval)
+### Seção 1 — Os três níveis (aprovada)
 
 - **Completo:** código final em cada passo, como hoje. Reservado a onde errar sai caro: guardrail de segurança ou isolamento de dados, criptografia e autenticação, migração de dados, e contrato público consumido por várias tarefas.
 - **Contrato:** arquivos tocados, interfaces com assinaturas exatas (Consumes/Produces), casos de teste com entrada e resultado, critérios de aceite e nomes já fixados (rotas, códigos de erro, tipos). Sem corpo de implementação. Trecho de referência só quando a API é obscura, com até dez linhas e rótulo de referência.
@@ -62,16 +65,61 @@ Regras comuns aos três níveis:
 
 **Pontos em aberto nesta seção:** o tamanho do trecho de referência permitido no contrato, e se toda tarefa que cria contrato compartilhado deve ser sempre completa.
 
-### Seções pendentes
+### Seção 2 — Sinais e regra de decisão (aprovada)
 
-| # | Seção | Escopo |
+Espelha `scripts/lib/adr-decision.mjs`: a IA julga sinais booleanos por tarefa; a regra determinística vive na lib pura.
+
+```
+decideLevel({ blockedByGate, touchesCriticalGuardrail, subtleRuntimeSemantics,
+              definesSharedContract, declaredCriticality })
+  → { level, targetLevel, strict, reasons[] }
+```
+
+| Sinal | `true` quando | Evidência consultada |
 |---|---|---|
-| 2 | Sinais e regra de decisão | Sinais booleanos julgados pela IA por tarefa; a lib aplica a regra e devolve `{level, reasons[]}`; precedência entre sinais; campo opcional de criticidade; fallback sem contexto |
-| 3 | Fluxo por fase | P: mapa de profundidade e aprovação em supervised · R: revisão da escolha de nível · E: pausa de detalhamento no checkpoint pós-gate · V: sem mudança |
-| 4 | Configuração e rollout | Bloco `planning:` no `.devflow.yaml` lido pelo parser único; escape `full`; comportamento em QUICK e SMALL; efeito no `stories.yaml` e no worker do AO |
-| 5 | Testes e enforcement | Testes unitários da lib, doc-tests das skills e os testes existentes que precisam continuar verdes |
+| `touchesCriticalGuardrail` | errar custa caro | ADR com `category: seguranca`; knowledge `business-compliance`, `product-policies`, `operations-{secret-rotation,rollback,incident-response}`; ou o pedido nomeia auth, isolamento, cripto, migração, pagamentos |
+| `subtleRuntimeSemantics` | correção depende de tempo, ordem, concorrência, retry/backoff, falha parcial | o defeito de corrida no backoff só apareceu porque havia código (relatório da fase R) |
+| `definesSharedContract` | ≥2 tarefas do mesmo plano consomem a interface | grafo de dependências do plano, nunca o path (ADR-013 D2) |
+| `blockedByGate` | a tarefa vem depois de um gate não concluído | ordem declarada no plano |
 
-Depois das seções: escrever o spec em `docs/superpowers/specs/AAAA-MM-DD-adaptive-plan-depth-design.md`, rodar a autorrevisão do spec, pedir revisão do usuário e só então chamar o `superpowers:writing-plans`. O Step 3.5 do Planning deve disparar (decisão arquitetural, com alternativas e guardrails), então provavelmente cabe **ADR nova** neste repositório, com o índice regenerado por `scripts/adr-update-index.mjs`.
+Regra por precedência: base `contrato` → `touchesCriticalGuardrail` ou `subtleRuntimeSemantics` ou `declaredCriticality === 'alta'` sobem para `completo` → `definesSharedContract` liga `strict` (não sobe nível) → `blockedByGate` torna `level = 'esboço'` e guarda o nível decidido em `targetLevel`. O detalhamento da fase E é rodar a mesma lib com `blockedByGate: false`. `declaredCriticality: 'baixa'` é registrado mas nunca abaixa o nível.
+
+Decisões desta seção:
+
+- **Standards ficam de fora da v1.** Medido neste worktree: `activation: always` é 1 de 26 (só `std-security`) e `enforcement.linter` é 26 de 26 — sinal quase constante e sinal constante. O que diriam já está em `touchesCriticalGuardrail`, e usá-los obrigaria a mudar o Step 1 do planning (que hoje carrega ADRs, knowledge e stacks, não standards).
+- **Fecha o ponto em aberto da Seção 1:** tarefa que cria contrato compartilhado **não** vira completo; vira contrato `strict` (todas as assinaturas, todos os códigos de erro, um exemplo de chamada). No nível contrato as assinaturas já *são* o contrato.
+- **Fecha o outro ponto em aberto:** trecho de referência em até 10 linhas, rotulado `// referência — não é a implementação`. O enforcement mecânico vai para a Seção 5.
+- **Correção à Seção 1:** `esboço` deixa de ser um nível escolhido e passa a ser o estado diferido de um nível já decidido. Para quem lê o plano nada muda.
+
+### Seção 3 — Fluxo por fase (aprovada)
+
+**P.** O Step 4 passa a ter três passos. **4a, esqueleto:** tarefas com objetivo, arquivos, dependências e gates (`**Gate:** <o que valida>`), sem corpo. **4b, profundidade:** a IA julga os sinais por tarefa, a lib decide, o cabeçalho ganha o mapa; supervised para e espera aprovação, assisted/autonomous registram e seguem; sem ADRs nem knowledge, o cabeçalho registra que decidiu sem contexto. **4c, detalhamento:** o `writing-plans` preenche cada tarefa até o nível aprovado; o Step 4 declara que o nível prevalece sobre o "código em todo passo" do `writing-plans` nas tarefas contrato e esboço, e o "No Placeholders" vale para o que o nível exige (contrato com `TBD` numa assinatura é inválido). O mapa é aprovado antes do 4c porque o detalhamento é a parte cara. O Step 5.5 aceita casos de teste nas tarefas contrato; esboço fica isento ali e é cobrado no detalhamento.
+
+**R.** A revisão de viabilidade ganha o critério profundidade: o revisor roda a lib de novo com os sinais registrados na tarefa, e divergência de nível é REVISE (julgar se o sinal foi mal avaliado continua com o revisor). "Granularity 2-5 minutes" vale para completo e contrato, não para esboço. De uma tarefa em esboço o R revisa só objetivo, entregável e gate.
+
+**E.** Ao concluir a tarefa de gate, antes da próxima tarefa em esboço: (1) rejulgar os sinais das tarefas destravadas com o que o gate descobriu e rodar a lib com `blockedByGate: false`; o `targetLevel` aprovado no P é piso (sobe, nunca baixa); (2) reescrever as tarefas no arquivo do plano em commit próprio (`docs(plan): detalha o bloco pós-<gate>`); o plano do dotcontext nasce do spec no Step 5, então a estrutura rastreada não muda; (3) mini-R só do bloco: Step 3 (viabilidade) e Step R.x (conflito com ADR) do `prevc-review`; (4) aprovação: supervised e assisted → usuário; autonomous → agente pelo mini-R, escala em BLOCK. No loop autônomo, story em esboço com dependências concluídas entra no detalhamento em vez de executar. No modo paralelo do AO, story em esboço nunca vira worker; o detalhamento roda na sessão principal, entre ondas. Desvio de contrato: interface vinculante, corpo livre; mudar assinatura de contrato comum exige atualizar o plano antes de codar; mudar contrato `strict` é replanejamento e escala em qualquer autonomia (mesma regra do `autonomous-loop`: "Re-planning happens in P phase"). O gate da fase E exige nenhuma tarefa em esboço.
+
+**V e C.** Não mudam.
+
+### Seção 4 — Configuração e rollout (aprovada)
+
+- **Chave:** `planning.depth` no `.devflow.yaml`, valores `adaptive` (padrão) e `full`. Lida só pelo parser único (ADR-011): função `readPlanningDepth` em `devflow-config.mjs` e subcomando `read-planning-depth`, no molde do `read-versioning`. Ausente ou `adaptive` → varia por tarefa; `full` → tudo completo; qualquer outro valor → `full` com aviso no Step 4 (inverso do `standards.materialize`). Não entra na entrevista do `config` nem no `project-init`; documentada na skill `config` e no CHANGELOG.
+- **Escala:** QUICK não tem fase P. SMALL, MEDIUM e LARGE usam a mesma regra; a lib não conhece a escala. Esboço quase nunca aparece no SMALL.
+- **`stories.yaml`:** cada story ganha `depth`, `target_depth` (só em esboço) e `plan_task` (ponteiro para a tarefa no plano; hoje o loop sequencial trabalha com um resumo e perde o código). O detalhamento atualiza os três e a `description`.
+- **Worker do AO:** nasce da `main` (`defaultBranch: main`) e não vê o plano da branch de feature, então o prompt de spawn leva o texto da tarefa no nível decidido. Como o `ao spawn` recebe texto longo (flag ou arquivo) é fato externo: confirmar no docs-mcp ao escrever o plano (ADR-009). Workers rodam `scale:SMALL` e também planejam em contrato.
+- **Compatibilidade:** plano sem mapa = todo completo; workflow em andamento não muda no meio.
+- **Rollout:** CHANGELOG em `### Changed` com o escape `planning.depth: full`; versão sai do `release.yml` (`versioning: pipeline`, conferido). Fora da v1: override por execução (`/devflow depth:full`).
+
+### Seção 5 — Testes e enforcement (aprovada)
+
+- **Verificador de plano:** `scripts/plan-depth-check.mjs <plano.md>` com a lógica em `scripts/lib/plan-depth-check.mjs`; JSON de achados; saída 0/1/2. Regras: plano antigo nunca falha; mapa parcial ou divergente; nível diferente do que a lib calcula com os sinais declarados; contrato com bloco > 10 linhas, sem rótulo ou sem casos de teste; esboço sem `**Destrava com:**`, apontando para tarefa inexistente ou não-gate, ou com passos/código; `planning.depth: full` com tarefa não completa; flag de fim da fase E com esboço restante. Roda no Step 5.5, na fase R, após cada detalhamento e no gate da fase E.
+- **Testes novos (comportamento, não content check):** `tests/validation/test-plan-depth-decision.mjs` (casos da precedência + laço nas 48 combinações conferindo invariantes); `tests/lib/test-plan-depth-check.mjs` (fixtures em `tests/fixtures/plan-depth/`, só leitura; borda 10/11 linhas); `tests/lib/test-devflow-config-planning-depth.mjs`; testes do orquestrador (esboço fora das prontas; prompt do worker); `tests/e2e/plan-depth.e2e.test.mjs` (scripts reais como subprocesso; `.devflow.yaml` em tmpdir); teste de ligação skill → script.
+- **Armadilha:** `run-unit.sh` usa `git ls-files`; teste novo sem `git add` some da execução sem aviso.
+- **Continuam verdes:** os cinco testes listados em "Testes que não podem quebrar"; 4a/4b/4c entram como `###` dentro de `## Step 4:`. Linha de base 2259 testes, 0 falhas.
+- `requiredSignals: [unit, e2e, lint]`.
+- **Validação real (fase V, só leitura no projeto real):** aplicar a lib às 21 tarefas do plano da Fase 0; previsões: `part-C1` Task 12 (backoff, R-1) sai completo por `subtleRuntimeSemantics`; tarefas de RLS (`part-A` Task 3, `part-C1` Task 11) saem completo por `touchesCriticalGuardrail`. Medir as linhas que as tarefas em contrato deixariam de ter. Previsão falha → regra da Seção 2 volta à mesa.
+
+**Próximo:** spec → autorrevisão → revisão do usuário → Step 3.5 (ADR; número 016, porque a 015 está na branch `feature/traceability-progress-integration`) → `writing-plans`.
 
 ## Restrições verificadas
 
@@ -132,6 +180,10 @@ Depois das seções: escrever o spec em `docs/superpowers/specs/AAAA-MM-DD-adapt
 - Plano que motivou a mudança: `<projeto-real>/.context/plans/implementation/2026-09-14-fase-0-fundacoes.md`.
 - Partes editáveis: `.../_rascunho-fase-0/` (`00-header-outline.md`, `01-conventions.md`, `part-A.md` … `part-D.md`, `99-apendice.md`).
 - Revisões da fase R consolidadas: `.../_rascunho-fase-0/revisao-fase-r.md`.
+
+## Achados fora do escopo
+
+- **DevFlow e dotcontext divergem sobre a fase C.** O `prevc-flow` roda a Confirmation a partir do MEDIUM (`skills/prevc-flow/SKILL.md`, diagrama), mas o `scaling.js` do dotcontext só inclui C no LARGE (`@dotcontext/cli/dist/harness/domain/workflow/scaling.js`: MEDIUM = `['P','R','E','V']`). Por isso o `workflow-status` deste workflow mostra `C: skipped — Not required for scale MEDIUM`. Não tratado aqui.
 
 ## Pendências fora deste worktree
 
