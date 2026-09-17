@@ -155,9 +155,9 @@ phases:
           - "relatório de validação"
 generated: "2026-09-16"
 status: filled
-progress: 0
+progress: 6
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-17T00:39:24.079Z"
+lastUpdated: "2026-09-17T00:55:34.641Z"
 ---
 
 # Profundidade adaptativa dos planos
@@ -194,4 +194,12 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 
 ## Execution History
 
-> Last updated: 2026-09-17T00:39:24.079Z | Progress: 0%
+> Last updated: 2026-09-17T00:55:34.641Z | Progress: 6%
+
+### phase-3 [DONE]
+- Started: 2026-09-17T00:46:15.212Z
+- Completed: 2026-09-17T00:55:34.641Z
+
+- [x] Step 1: Task 1 — lib e CLI de decisão de profundidade *(2026-09-17T00:55:34.641Z)*
+  - Output: scripts/lib/plan-depth.mjs, scripts/plan-depth-decision.mjs, tests/validation/test-plan-depth-decision.mjs, tests/e2e/plan-depth.e2e.test.mjs (commit 21f19d9)
+  - Notes: TDD RED→GREEN com evidência; 17 unit + 8 E2E; run-unit 2276/2276; lint ok; run-e2e exit 0 (conferido pelo revisor). Revisão da tarefa: spec ✅, qualidade aprovada. Menores adiados: lista de sinais booleanos duplicada no CLI (derivar de SIGNAL_CODES); relatório sem run-e2e.sh.
