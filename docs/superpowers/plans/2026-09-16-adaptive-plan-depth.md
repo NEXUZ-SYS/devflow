@@ -38,7 +38,7 @@
 ## Mapa de profundidade
 
 **Contexto da decisão:** 9 ADRs carregadas no Step 1 (002, 006, 007, 008, 009, 010, 011, 013, 014) mais a ADR-016; nenhum doc de knowledge (o repositório não tem as camadas `business/`, `product/` nem `operations/`)
-**Aprovação do mapa:** pendente
+**Aprovação do mapa:** usuário em 2026-09-16
 
 | Tarefa | Nível | Sinais | Motivo |
 |---|---|---|---|

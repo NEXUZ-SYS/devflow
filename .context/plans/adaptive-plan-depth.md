@@ -167,7 +167,7 @@ lastUpdated: "2026-09-16T23:44:15.979Z"
 ## Task Snapshot
 
 - **Spec:** `docs/superpowers/specs/2026-09-16-adaptive-plan-depth-design.md`
-- **Plano canônico:** `docs/superpowers/plans/2026-09-16-adaptive-plan-depth.md` (11 tasks após a fase R; mapa aguardando nova aprovação)
+- **Plano canônico:** `docs/superpowers/plans/2026-09-16-adaptive-plan-depth.md` (11 tasks após a fase R; mapa revisado aprovado pelo usuário em 2026-09-16)
 - **ADR:** `.context/engineering/adrs/016-adaptive-plan-depth-v1.0.0.md`
 - **Handoff:** `.context/workflow/handoff-adaptive-plan-depth.md`
 - **Sucesso:** o próprio plano canônico passa em `plan-depth-check.mjs check --require-map --autonomy=supervised --end-of-execution`, e a regra acerta as duas previsões contra a revisão da fase R do projeto real.
