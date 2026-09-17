@@ -6,9 +6,9 @@ planSlug: adaptive-plan-depth
 summary: "O writing-plans exige código completo em todo passo; num projeto real isso gerou 14,6 mil linhas e revisão inviável. A profundidade passa a variar por tarefa: completo onde errar custa caro (guardrail crítico ou semântica sutil de runtime), contrato no resto e esboço atrás de gate não concluído. A IA julga 4 sinais, a lib decide, o supervised aprova o mapa antes do detalhamento, a fase E executa em blocos delimitados por gate e detalha o bloco seguinte com floor. Escape: planning.depth full. Spec e plano canônicos em docs/superpowers; este arquivo é rastreio. 11 tasks TDD num bloco só; na v1 o AO paralelo só roda com stories legadas."
 agents:
   - type: "backend-specialist"
-    role: "Libs e CLIs de decisão, verificador, config e orquestrador (Tasks 1-8)"
+    role: "Libs e CLIs de decisão, verificador, config e stories (Tasks 1-6)"
   - type: "documentation-writer"
-    role: "Skills de fase, schema de stories e CHANGELOG (Tasks 9-13)"
+    role: "Skills de fase, schema de stories e CHANGELOG (Tasks 7-11)"
   - type: "test-writer"
     role: "Casos de teste de cada contrato em RED antes da implementação"
   - type: "code-reviewer"
@@ -42,7 +42,7 @@ phases:
         deliverables:
           - "ADR-016 no índice"
       - order: 3
-        description: "Plano: mapa aprovado pelo usuário e 13 tasks detalhadas por nível"
+        description: "Plano: mapa aprovado pelo usuário e tasks detalhadas por nível (13 na fase P, 11 depois da fase R)"
         assignee: "architect-specialist"
         deliverables:
           - "plano canônico commitado"
@@ -91,7 +91,7 @@ phases:
         description: "Task 3 — regras do verificador e planBlocks"
         assignee: "backend-specialist"
         deliverables:
-          - "22 códigos cobertos por fixture"
+          - "23 códigos cobertos por fixture"
       - order: 4
         description: "Task 4 — CLI check, extract e blocks com leitura segura"
         assignee: "backend-specialist"

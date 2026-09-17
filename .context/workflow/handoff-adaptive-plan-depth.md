@@ -15,7 +15,7 @@
    /devflow retome o handoff .context/workflow/handoff-adaptive-plan-depth.md
    ```
 
-3. A sessão deve continuar no Step 2 do `devflow:prevc-planning`, na fase R (`devflow:prevc-review`), revisando o plano canônico, inclusive o nível de cada tarefa. Execução: bloco 1 = Tasks 1-8 até o gate da Task 8; depois detalhar a Task 12. O spec é a fonte de verdade do design; as seções abaixo são o histórico do brainstorming e o spec prevalece onde divergir (a revisão do arquiteto mudou, por exemplo: execução em blocos por modo, gate nunca vira worker do AO, CLIs novos pela regra SI-1, `--require-map`).
+3. A sessão deve continuar no Step 2 do `devflow:prevc-planning`, na fase R (`devflow:prevc-review`): o plano canônico (11 tasks, bloco único) já incorporou a revisão e a revisão curta; falta a aprovação do mapa pelo usuário e o avanço para E. O spec é a fonte de verdade do design; as seções abaixo são o histórico do brainstorming e o spec prevalece onde divergir (as revisões mudaram, por exemplo: execução em blocos por modo, AO paralelo só com stories legadas, CLIs novos pela regra SI-1, `--require-map`, leitura segura do plano).
 
 **Modo Full, resolvido na sessão 2:** o handoff original nasceu Lite porque o dotcontext MCP estava preso ao projeto real. Numa sessão iniciada neste worktree o MCP aponta para o DevFlow; `workflow-status` confirmou que não havia workflow aqui (o `feature/traceability-progress-integration` do checkout principal vive no `.context/runtime/` dele, que é gitignored e não é compartilhado entre worktrees) e o `workflow-init` rodou.
 

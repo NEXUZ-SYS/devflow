@@ -24,7 +24,7 @@
 - `.devflow.yaml` só é lido por `scripts/lib/devflow-config.mjs` (ADR-011). Nada de grep/regex ad-hoc.
 - `scripts/lib/devflow-config.mjs` não importa módulo novo (invariante de pureza em `tests/lib/devflow-config-pure.test.mjs`).
 - Skill não chama lib com `node -e` interpolado (SI-1): toda função usada por skill tem subcomando de CLI.
-- Texto de plano, título ou descrição de story nunca é escrito como literal dentro de comando de shell nem em heredoc; JSON enviado aos CLIs leva só ids, booleanos, `status`, `depth`, `gate` e `blocked_by`.
+- Texto de plano, título ou descrição de story nunca é escrito como literal dentro de comando de shell nem em heredoc; o JSON enviado aos CLIs de stories leva todas as stories, só com `id`, `status`, `depth`, `gate`, `blocked_by`, `strict`, `target_depth` e `has_plan_task`; o de `batch` leva só ids de tarefa e booleanos.
 - CLI novo detecta execução direta com `import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href`.
 - Vocabulário de níveis: `completo`, `contrato`, `esboço` (com `ç`; as libs do orquestrador normalizam para NFC).
 - Códigos de sinais, na ordem canônica: `touchesCriticalGuardrail`, `subtleRuntimeSemantics`, `declaredCriticality=alta`, `declaredCriticality=baixa`, `floor=contrato`, `floor=completo`, `definesSharedContract`, `blockedByGate`.
@@ -163,10 +163,10 @@ git commit -m "feat(plan-depth): lib e CLI de decisão de profundidade"
 **Interfaces:**
 - Produces: `export function parsePlan(markdown: string) → { map, tasks, headingIssues }`
   - `map: null | { contextLine: string | null, approvalLine: string | null, rows: MapRow[] }` — seção `## Mapa de profundidade` até o próximo cabeçalho de nível 1 a 3 fora de cerca; `contextLine`/`approvalLine` são o texto após `**Contexto da decisão:** ` e `**Aprovação do mapa:** `
-  - `MapRow = { task: string, levelText: string, signals: string[], motivo: string }` — linhas da tabela cuja primeira célula é `Task <id>`; célula `—` vira `[]`; sinais separados por `, `
+  - `MapRow = { task: string, levelText: string, signals: string[], motivo: string }` — linhas da tabela cuja primeira célula é `Task <id>`; `levelText` é a célula inteira, com ` (strict)` quando houver; célula `—` vira `[]`; sinais separados por `, `
   - `tasks: Task[]`, com `Task = { id, title, index, startLine, endLine, depth, depthRaw, gate, unlockedBy, gateResult, testCases, checkboxSteps, fences }`
     - `id: string` (`'Task 7b'`), `title: string`, `index: number` (0-based), `startLine`/`endLine: number` (1-based, inclusivos)
-    - `depth: null | { level, targetLevel, strict, levelText, signals: string[], motivo: string }`
+    - `depth: null | { level, targetLevel, strict, levelText, signals: string[], motivo: string }` — `levelText` é o nível inteiro, com ` (strict)` quando houver
     - `depthRaw: string | null` — a linha `**Profundidade:** …` inteira quando existe, válida ou não
     - `gate: string | null`, `unlockedBy: string[]`, `gateResult: null | { status: 'aprovado' | 'reprovado', summary: string }`
     - `testCases: string[]` — itens `- ` contíguos logo abaixo de `**Casos de teste:**`, sem linha em branco entre eles
@@ -260,7 +260,7 @@ git commit -m "feat(plan-depth): parser de plano com cercas CommonMark"
 
 **Interfaces:**
 - Consumes: `decideLevel`, `signalsFromCodes` (Task 1); `parsePlan` (Task 2)
-- Produces: `export const FINDING_CODES` — os 22 códigos da tabela "Regras", nessa ordem
+- Produces: `export const FINDING_CODES` — os 23 códigos da tabela "Regras", nessa ordem
 - Produces: `export function checkPlan(markdown, { depth = 'adaptive', requireMap = false, autonomy, endOfExecution = false } = {}) → { legacy, tasks, findings }`
   - `legacy: boolean` — nenhuma tarefa com `depthRaw` e `map === null`
   - `tasks: { task, level, targetLevel, strict, gate: boolean, unlockedBy: string[] }[]` — em plano legado, `level` e `targetLevel` valem `'completo'` e `strict` vale `false`; tarefa sem `depth` válido em plano não legado tem `level: null`
@@ -274,6 +274,7 @@ git commit -m "feat(plan-depth): parser de plano com cercas CommonMark"
 |---|---|---|
 | `MAP_REQUIRED` | `requireMap` e `legacy` | `null` |
 | `TASK_HEADING_LEVEL` | (`map` existe ou `requireMap`) para cada item de `headingIssues` | `null` |
+| `TASK_DUPLICATE_ID` | (`map` existe ou `requireMap`) e duas ou mais tarefas com o mesmo id (`extractTask` e `plan_task` ficariam ambíguos) | id |
 | `MAP_PARTIAL` | não legado e a tarefa não tem `depthRaw` | id |
 | `MAP_MISSING` | alguma tarefa tem `depthRaw` e `map === null` | `null` |
 | `MAP_MISMATCH` | `map` existe e: linha do mapa com id sem tarefa; tarefa com `depthRaw` sem linha no mapa; tarefa com `depthRaw` cuja linha do mapa difere em `levelText` ou no conjunto de sinais (linha malformada conta como `levelText` diferente). Tarefa sem `depthRaw` não entra aqui | id |
@@ -295,7 +296,7 @@ git commit -m "feat(plan-depth): parser de plano com cercas CommonMark"
 | `DEPTH_FULL_VIOLATION` | `depth === 'full'`, não legado e tarefa com `level !== 'completo'` | id |
 | `SKETCH_AT_END_OF_EXECUTION` | `endOfExecution` e tarefa com `level === 'esboço'` | id |
 
-Plano legado só pode gerar `MAP_REQUIRED` e `TASK_HEADING_LEVEL`.
+Plano legado só pode gerar `MAP_REQUIRED`, `TASK_HEADING_LEVEL` e `TASK_DUPLICATE_ID`.
 
 ```js
 // referência — não é a implementação
@@ -309,6 +310,8 @@ planBlocks(md); // [{ tasks: ['Task 1', 'Task 2'], gate: 'Task 2' }, { tasks: ['
 | Arquivo | Mudança | Opções | Códigos esperados (exatos) |
 |---|---|---|---|
 | `task-heading-level.md` | acrescenta `## Task 5: x` no fim do arquivo | `{}` | `TASK_HEADING_LEVEL` |
+| `task-duplicate-id.md` | acrescenta no fim uma segunda `### Task 4: repetida` com a mesma linha de profundidade da `Task 4` | `{}` | `TASK_DUPLICATE_ID` |
+| `map-strict-missing.md` | linha do mapa da `Task 1` sem ` (strict)` | `{}` | `MAP_MISMATCH` |
 | `map-partial.md` | remove a linha de profundidade da `Task 4` (mantém a linha do mapa) | `{}` | `MAP_PARTIAL` |
 | `map-missing.md` | remove a seção do mapa inteira | `{}` | `MAP_MISSING` |
 | `map-mismatch.md` | linha do mapa da `Task 4` diz `contrato` | `{}` | `MAP_MISMATCH` |
@@ -359,7 +362,7 @@ node --test tests/lib/test-plan-depth-check.mjs
 Esperado: FAIL com `SyntaxError: The requested module ... does not provide an export named 'checkPlan'`
 
 - [ ] **Step 2: Implementar o esqueleto de `checkPlan`** (legado, opções, `MAP_REQUIRED`, `TASK_HEADING_LEVEL`) até PASS
-- [ ] **Step 3: Regras do mapa** — criar as fixtures `map-*` e `task-heading-level.md`, escrever os casos, confirmar a falha, implementar até PASS
+- [ ] **Step 3: Regras do mapa e dos ids** — criar as fixtures `map-*`, `task-heading-level.md` e `task-duplicate-id.md`, escrever os casos, confirmar a falha, implementar até PASS
 - [ ] **Step 4: Regras de linha, sinal e nível** — fixtures `depth-line-malformed.md`, `signal-unknown.md`, `level-mismatch.md` e o caso de sinais em outra ordem; RED, implementar, PASS
 - [ ] **Step 5: Regras de contrato** — fixtures `contract-*`; RED, implementar, PASS
 - [ ] **Step 6: Regras de esboço** — fixtures `sketch-*`; RED, implementar, PASS
@@ -389,7 +392,7 @@ git commit -m "feat(plan-depth): regras do verificador e cálculo de blocos"
   - `extract <plano.md> <taskId>` → stdout corpo da tarefa com `\n` final; exit 0; exit 1 com `tarefa não encontrada: <taskId>` em stderr
   - `blocks <plano.md>` → stdout `JSON.stringify(planBlocks(...))`; exit 0
   - exit 2 com mensagem em stderr: subcomando ausente ou desconhecido; caminho ausente; flag desconhecida ou repetida; `--depth` ou `--autonomy` inválido; `extract` sem `taskId` ou com `taskId` fora de `Task <id>`; arquivo recusado
-- Leitura do plano (arquivo recusado → exit 2): `realpathSync` do caminho precisa ficar dentro de `realpathSync(process.cwd())`; abrir com `O_RDONLY | O_NONBLOCK`; `fstatSync(fd).isFile()` obrigatório; ler com `readSync` até 1 MiB + 1 byte e recusar acima de 1 MiB; fechar o descritor em qualquer caminho
+- Leitura do plano (arquivo recusado → exit 2): `realpathSync` do caminho precisa ficar dentro de `realpathSync(process.cwd())`, conferido com `path.relative` (recusa resultado vazio, que começa com `..` ou absoluto; nunca por prefixo de string); abrir com `O_RDONLY | O_NONBLOCK`; `fstatSync(fd).isFile()` obrigatório; ler com `readSync` até 1 MiB + 1 byte e recusar acima de 1 MiB; fechar o descritor em qualquer caminho
 
 ```bash
 # referência — não é a implementação
@@ -408,6 +411,7 @@ node scripts/plan-depth-check.mjs blocks "$PLANO"
 - `extract inexistente` — entrada: `extract valid-adaptive.md "Task 9"` → esperado: exit 1
 - `blocks` — entrada: `blocks valid-adaptive.md` → esperado: exit 0 e 2 blocos
 - `caminho fora do diretório` — entrada: cwd num `mkdtempSync`, caminho absoluto de `valid-adaptive.md` do repo → esperado: exit 2
+- `diretório irmão` — entrada: cwd `<tmp>/repo`, plano em `<tmp>/repo-x/plano.md` passado como `../repo-x/plano.md` → esperado: exit 2
 - `symlink para fora` — entrada: cwd num `mkdtempSync` com symlink `plano.md` → `/etc/hostname` → esperado: exit 2
 - `FIFO não trava` — entrada: cwd num `mkdtempSync` com FIFO criado por `mkfifo` (caso pulado se `mkfifo` não existir), `spawnSync` com `timeout: 5000` → esperado: exit 2 e sem timeout
 - `arquivo acima de 1 MiB` — entrada: cwd num `mkdtempSync` com `plano.md` de 1 MiB + 10 bytes → esperado: exit 2
@@ -507,20 +511,21 @@ git commit -m "feat(config): planning.depth no parser único"
 - Produces: `readyStories(stories, doneIds, inFlightIds, maxWidth = Infinity) → string[]` — assinatura mantida; passa a excluir stories em esboço e com `gate: true`
 - Produces: `export function readyGates(stories, doneIds, inFlightIds) → string[]` — `gate: true`, fora de esboço, fora de `doneIds` e de `inFlightIds`, todas as dependências em `doneIds`; sem limite de largura
 - Produces: `export function storiesToDetail(stories, doneIds) → string[]` — em esboço, fora de `doneIds`, todas as dependências em `doneIds`
-- Falha fechada, aplicada pelas três antes de filtrar (mensagens com o id da story):
+- Falha fechada, aplicada por `readyStories`, `readyGates`, `storiesToDetail` e `countWithDepth` antes de filtrar ou contar (mensagens com o id da story):
   - `gate` presente e não booleano → `Error('gate deve ser boolean na story <id>')`
   - `depth` presente (inclusive `null` e `''`) e, depois de `normalize('NFC')`, fora de `completo`, `contrato` e `esboço` → `Error('depth inválido na story <id>: <valor>')`
-  - `depth` ausente quando alguma story do conjunto tem `depth`, ou quando a própria story tem `plan_task`, `target_depth`, `strict` ou `acceptance` → `Error('depth ausente na story <id>')`
+  - `depth` ausente quando alguma story do conjunto tem `depth`, ou quando a própria story tem `gate`, `plan_task`, `has_plan_task`, `target_depth`, `strict` ou `acceptance` → `Error('depth ausente na story <id>')`
   - conjunto com `depth`: dependência para id inexistente → `Error('story <id> depende de id inexistente: <dep>')`; id duplicado → `Error('id duplicado: <id>')`
   - ids em `Set`/`Map`, nunca objeto literal
   - conjunto sem nenhuma story com `depth` (legado): comportamento de hoje, com o descarte silencioso de dependência inexistente
-- Produces: `export function countWithDepth(stories) → number` em `orchestrator-dispatch.mjs`
+- Produces: `export function countWithDepth(stories) → number` em `orchestrator-dispatch.mjs`, com a mesma validação (lança nos mesmos casos)
 - Produces (CLI em `orchestrator-dispatch.mjs`, JSON por stdin, SI-1):
   - `ready` ← `{ stories, doneIds?, inFlightIds?, maxWidth? }`; `ready-gates` ← `{ stories, doneIds?, inFlightIds? }`; `to-detail` ← `{ stories, doneIds? }` → stdout array JSON de ids
   - `count-with-depth` ← `{ stories }` → stdout número
   - todos aplicam `normalizeStories`; `doneIds`/`inFlightIds` ausentes valem `[]`; `maxWidth` ausente vale `Infinity`
   - stdin acima de 256 KiB, JSON inválido ou erro da lib → mensagem em stderr e exit 1
   - subcomando ausente ou desconhecido → uso em stderr e exit 2; `independent-count` não muda
+  - detecção de execução direta trocada para `import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href` (hoje, executado por symlink ou com espaço no caminho, o script sai com 0 sem fazer nada)
 - Produces (teste): em `tests/scripts/test-skill-node-clis.mjs`, `import { spawnSync } from "node:child_process"` e `const runRaw = (file, args, input) => spawnSync("node", [join(LIB, file), ...args], { input, encoding: "utf8" });`, para os casos com exit diferente de 0
 - Produces: `getNextStory(stories, maxRetries)` em `scripts/runner-lib.mjs` ignora stories cujo `depth`, normalizado para NFC, é `esboço`, nos três ramos (travadas, falhas e pendentes)
 
@@ -537,9 +542,11 @@ git commit -m "feat(config): planning.depth no parser único"
 - `dependência inexistente lança` — entrada: `[{ id: 's', depth: 'esboço', depends_on: ['Task 2'] }]` e `depends_on: ['toString']` → esperado: `Error` com `id inexistente` nos dois
 - `id duplicado lança` — entrada: duas stories `id: 'a'` com `depth` → esperado: `Error` com `id duplicado`
 - `legado mantém o descarte` — entrada: `[{ id: 'a', depends_on: ['x'] }]` → esperado: `readyStories` devolve `['a']`
-- `countWithDepth` — entrada: `[{ id: 'a' }, { id: 'b', depth: 'contrato' }]` → esperado: `1`
+- `countWithDepth` — entrada: `[{ id: 'a', depth: 'completo' }, { id: 'b', depth: 'contrato' }]` e `[{ id: 'a' }, { id: 'b' }]` → esperado: `2` e `0`
+- `countWithDepth valida` — entrada: `[{ id: 'a', depth: null }]`, `[{ id: 'a', has_plan_task: true }]`, `[{ id: 'a', gate: true }]`, `[{ id: 'a' }, { id: 'b', depth: 'contrato' }]` → esperado: `Error` nos quatro
 - (CLI) `ready, ready-gates e to-detail via stdin` — entrada: stories com `blocked_by`: `g` (gate, contrato), `s` (esboço, `blocked_by: ['g']`) e `a` (contrato) → esperado: `ready` = `["a"]`, `ready-gates` = `["g"]`, `to-detail` = `[]`; com `doneIds: ['g']`, `to-detail` = `["s"]`
-- (CLI) `count-with-depth` — entrada: `{ stories: [{ id: 'a' }, { id: 'b', depth: 'contrato' }] }` → esperado: stdout `1`
+- (CLI) `count-with-depth` — entrada: `{ stories: [{ id: 'a', depth: 'contrato' }] }` → esperado: stdout `1`; com `{ stories: [{ id: 'a', depth: null }] }` → exit 1
+- (CLI) `detecção por realpath` — entrada: `orchestrator-dispatch.mjs` executado por um symlink num `mkdtempSync`, com subcomando `bogus` → esperado: exit 2
 - (CLI) `erro sai com 1` — entrada: `ready` com uma story `depth: 'raso'`; `ready` com stdin de 300 KiB → esperado: exit 1 nos dois
 - (CLI) `subcomando desconhecido sai com 2` — entrada: `bogus`; nenhum subcomando → esperado: exit 2
 - (runner) `getNextStory ignora esboço` — entrada: pendentes `S1` (esboço, priority 1) e `S2` (contrato, priority 2) → esperado: `S2`; só `S1` pendente → esperado: `null`
@@ -591,7 +598,7 @@ git commit -m "feat(orchestrator): stories com profundidade e falha fechada"
   - `node "$CLAUDE_PLUGIN_ROOT/scripts/lib/devflow-config.mjs" read-planning-depth .context/.devflow.yaml`
   - `node "$CLAUDE_PLUGIN_ROOT/scripts/lib/path-resolver.mjs" adr-globs` (localiza o `README.md` do índice para ler a coluna "Categoria")
   - `node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-decision.mjs" batch`, com JSON em heredoc de delimitador entre aspas (`<<'JSON'`) contendo só ids de tarefa e booleanos
-  - `node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-check.mjs" check "$PLANO" --depth="$DEPTH" --require-map --autonomy="$AUTONOMY"` (sem `--require-map` quando `DEPTH=full`), com `PLANO` e `DEPTH` definidos no mesmo comando
+  - `node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-check.mjs" check "$PLANO" --depth="$DEPTH" --require-map --autonomy="$AUTONOMY"` (sem `--require-map` quando `DEPTH=full`), com `PLANO`, `DEPTH` e `AUTONOMY` definidos no mesmo comando
 - Produces (SKILL.md, seções):
   - Checklist, item 4: cita os passos 4a, 4b e 4c
   - `## Step 4: Write Plan` (título mantido): intro que lê `planning.depth`; `### Step 4a — Esqueleto`; `### Step 4b — Profundidade` (sinais, categoria da ADR pelo índice, `batch`, mapa, aprovação por autonomia com a linha `**Aprovação do mapa:**`, linha de contexto sem ADR/knowledge); `### Step 4c — Detalhamento` (nível prevalece sobre "código em todo passo" do `writing-plans` em contrato e esboço; "No Placeholders" vale para o que o nível exige); `### Gramática da profundidade` (spec, seção 3, inclusive CRLF, marcações no início da linha e cercas); `full` pula 4a e 4b
@@ -788,14 +795,16 @@ Antes de executar, confira o plano e calcule os blocos. Variáveis de shell não
 
 ```bash
 PLANO="docs/superpowers/plans/<arquivo>.md"
+git status --porcelain -- "$PLANO"
 node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-check.mjs" check "$PLANO"
 node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-check.mjs" blocks "$PLANO"
 node "$CLAUDE_PLUGIN_ROOT/scripts/lib/devflow-config.mjs" read-planning-depth .context/.devflow.yaml
 ```
 
-- **Qualquer saída diferente de 0** de `check` ou `blocks`, ou `blocks` vazio: pare e mostre ao usuário. Saída 1 quer dizer que o plano mudou depois da fase R; saída 2, que o caminho está errado ou o arquivo foi recusado.
-- **`check` devolve `legacy: true` e `planning.depth` é `adaptive`:** o plano não tem mapa. Pode ser um plano escrito antes desta versão do DevFlow ou um mapa removido depois da fase R. Avise e peça confirmação ao usuário antes de seguir; em autonomous, escale.
-- `blocks` devolve `[{ tasks, gate }]`. Plano sem tarefa em esboço é um bloco só, e a execução segue como sempre.
+- **Qualquer saída diferente de 0** de `check` ou `blocks`: pare e mostre ao usuário. Saída 1 quer dizer que o plano mudou depois da fase R; saída 2, que o caminho está errado ou o arquivo foi recusado.
+- **Plano canônico com mudança não commitada** (`git status --porcelain -- "$PLANO"` não vazio): pare e mostre ao usuário. Um detalhamento interrompido antes da aprovação deixa o plano assim, e a aprovação ainda não aconteceu.
+- **Plano legado** (`check` devolve `legacy: true`): com `planning.depth: adaptive`, o plano não tem mapa — pode ser um plano escrito antes desta versão do DevFlow ou um mapa removido depois da fase R. Avise e peça confirmação ao usuário (em autonomous, escale). Com `full`, siga sem perguntar. Confirmado, ignore `blocks` e execute o plano inteiro como antes desta versão.
+- **Plano não legado:** `blocks` devolve `[{ tasks, gate }]`; `blocks` vazio é erro (pare e mostre ao usuário). Plano sem tarefa em esboço é um bloco só, e a execução segue como sempre.
 ````
 
 - [ ] **Step 5: Acrescentar a execução em blocos ao Step 3**
@@ -811,7 +820,7 @@ Vale para a execução padrão: supervised, e assisted ou autonomous sem `storie
 Tarefa em esboço (`**Profundidade:** esboço → …`) NUNCA é executada nem despachada. Ela só roda depois de detalhada, verificada e aprovada, conforme "Depois do gate".
 </HARD-GATE>
 
-Execute um bloco por vez, na ordem devolvida por `blocks`. O executor recebe **só as tarefas ainda não concluídas do bloco**:
+Execute um bloco por vez, na ordem devolvida por `blocks` (plano legado confirmado: um bloco só, com o plano inteiro). O executor recebe **só as tarefas ainda não concluídas do bloco**:
 
 | Modo | Como o bloco executa |
 |---|---|
@@ -850,9 +859,9 @@ Quando um bloco termina com gate:
    node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-check.mjs" check "$PLANO"
    ```
 
-5. **Commit próprio**, só do plano: `docs(plan): detalha o bloco pós-<id do gate>`.
-6. **Revisão curta** das tarefas reescritas: Step 3 (Feasibility Review) e Step R.x (ADR conflict gate) da `devflow:prevc-review`.
-7. **Aprovação:** mostre as tarefas detalhadas ao usuário e espere o ok antes de executar.
+5. **Revisão curta** das tarefas reescritas: Step 3 (Feasibility Review) e Step R.x (ADR conflict gate) da `devflow:prevc-review`.
+6. **Aprovação:** mostre as tarefas detalhadas ao usuário e espere o ok. Sem o ok, nada é commitado nem executado.
+7. **Commit próprio**, só do plano e só depois da aprovação: `docs(plan): detalha o bloco pós-<id do gate>`.
 8. Recalcule `blocks` e siga pelo primeiro bloco com tarefa não concluída, entregando só as não concluídas.
 
 O detalhamento pós-gate estava previsto no plano aprovado: não é replanejamento. Replanejamento é o que o plano não previa, como gate reprovado e mudança de contrato `strict`.
@@ -871,7 +880,7 @@ Troque o parágrafo de `### Minimal Mode` dentro do Step 3 por:
 
 ```markdown
 ### Minimal Mode
-**REQUIRED SUB-SKILL:** Invoke `superpowers:subagent-driven-development` (if subagents available) or `superpowers:executing-plans` (sequential), passing **only the not-yet-completed tasks of the current block** (see "Execução em blocos delimitados por gate").
+**REQUIRED SUB-SKILL:** Invoke `superpowers:subagent-driven-development` (if subagents available) or `superpowers:executing-plans` (sequential), passing **only the not-yet-completed tasks of the current block** (see "Execução em blocos delimitados por gate"; a confirmed legacy plan is a single block with the whole plan).
 
 Execute tasks per superpowers workflow without agent guidance.
 ```
@@ -966,7 +975,7 @@ Esperado: FAIL em `cada skill chama o que CALLS declara` para `skills/autonomous
 Logo depois da linha `Antes da seleção story-by-story, decidir se a fase E roda em **paralelo via AO** ou **sequencial** (loop atual). Procedimento (o agente executa, lendo os arquivos e chamando as libs):`, insira:
 
 ````markdown
-0. **Trava de profundidade (antes de tudo).** Conte as stories com `depth`, montando o JSON só com `id`, `status`, `depth`, `gate` e `blocked_by` de cada story (nunca título, descrição ou texto do plano):
+0. **Trava de profundidade (antes de tudo).** Conte as stories com `depth`, montando o JSON com **todas** as stories e só os campos `id`, `status`, `depth`, `gate`, `blocked_by`, `strict`, `target_depth` e `has_plan_task` (`true` quando a story tem `plan_task`). Nunca título, descrição ou texto do plano:
 
    ```bash
    node "$CLAUDE_PLUGIN_ROOT/scripts/lib/orchestrator-dispatch.mjs" count-with-depth <<'JSON'
@@ -975,7 +984,7 @@ Logo depois da linha `Antes da seleção story-by-story, decidir se a fase E rod
    ```
 
    - Resultado maior que 0 → decisão `sequential`, com o aviso: "⚠ plano com profundidade: o AO não entrega o contrato ao worker (`ao spawn --prompt` tira quebras de linha e limita a 4096 caracteres); use `planning.depth: full` para paralelizar". A trava tem a mesma precedência de `AO_OK=false`: `--parallel` não a sobrepõe. Siga para o Step 2.
-   - Saída diferente de 0 → escale (Step 5) com a mensagem do stderr.
+   - Saída diferente de 0, ou stdout que não é um inteiro → escale (Step 5) com a mensagem do stderr.
    - Resultado 0 → siga para o item 1.
 ````
 
@@ -990,17 +999,33 @@ Select the next story using this priority. When `stories.yaml` has stories with 
 
 1. Stories with `status: in_progress` (session died mid-execution — treat as retry)
 2. Stories with `status: failed` and `attempts < max_retries_per_story` (retry)
-3. **Only when stories have `depth`:** ask the lib, in this order. Build the JSON only from `id`, `status`, `depth`, `gate` and `blocked_by` (never title, description or plan text). `doneIds` are the ids with `status: completed`; `inFlightIds` are the ids with `status` `in_progress`, `failed` or `escalated`.
+3. **Only when stories have `depth`:** ask the lib, in this order. Build the JSON with **all** stories and only the fields `id`, `status`, `depth`, `gate`, `blocked_by`, `strict`, `target_depth` and `has_plan_task` (never title, description or plan text). `doneIds` are the ids with `status: completed`; `inFlightIds` are the ids with `status` `in_progress`, `failed` or `escalated`.
 
    ```bash
    node "$CLAUDE_PLUGIN_ROOT/scripts/lib/orchestrator-dispatch.mjs" to-detail <<'JSON'
-   {"stories": [{"id": "S3", "status": "pending", "depth": "esboço", "gate": false, "blocked_by": ["S2"]}], "doneIds": ["S2"]}
+   {"stories": [{"id": "S2", "status": "completed", "depth": "contrato", "gate": true, "blocked_by": [], "has_plan_task": true}, {"id": "S3", "status": "pending", "depth": "esboço", "gate": false, "blocked_by": ["S2"], "target_depth": "completo", "has_plan_task": true}], "doneIds": ["S2"]}
    JSON
    ```
 
    - `to-detail` not empty → **Step 2.5** with its first id.
-   - Else run `ready-gates` with the same JSON plus `inFlightIds`. Not empty → execute that gate story (Step 3).
-   - Else run `ready` with the same JSON as `ready-gates`. Its ids are the candidates for item 4.
+   - Else ask for ready gates, with the same stories plus `inFlightIds`:
+
+     ```bash
+     node "$CLAUDE_PLUGIN_ROOT/scripts/lib/orchestrator-dispatch.mjs" ready-gates <<'JSON'
+     {"stories": [{"id": "S2", "status": "pending", "depth": "contrato", "gate": true, "blocked_by": [], "has_plan_task": true}], "doneIds": [], "inFlightIds": []}
+     JSON
+     ```
+
+     Not empty → execute that gate story (Step 3).
+   - Else ask for ready stories, with the same JSON as `ready-gates`:
+
+     ```bash
+     node "$CLAUDE_PLUGIN_ROOT/scripts/lib/orchestrator-dispatch.mjs" ready <<'JSON'
+     {"stories": [{"id": "S4", "status": "pending", "depth": "contrato", "gate": false, "blocked_by": [], "has_plan_task": true}], "doneIds": [], "inFlightIds": []}
+     JSON
+     ```
+
+     Its ids are the candidates for item 4.
    - Any non-zero exit → escalate (Step 5) with the stderr message: it means an invalid `depth`, a non-boolean `gate`, a missing `depth`, a duplicated id or a dependency to a nonexistent id.
 4. Stories with `status: pending` (new work) — when item 3 ran, only the ids returned by `ready`
 5. Among candidates, pick the one with lowest `priority` value
@@ -1011,21 +1036,23 @@ If no story is selectable (all blocked, escalated, completed, or only `esboço` 
 
 ### Step 2.5: Detalhar story em esboço
 
-Uma story em esboço não é executada: ela é detalhada, como em "Depois do gate" da `devflow:prevc-execution`.
+Uma story em esboço não é executada: ela é detalhada, como em "Depois do gate" da `devflow:prevc-execution`. A story continua em esboço até a aprovação, então este step pode ser retomado depois de uma interrupção.
 
-1. Separe `plan_task` no último `#`: à esquerda, o caminho do plano canônico; à direita, o id da tarefa. O id precisa ser `Task ` seguido só de letras, dígitos e pontos; se não for, escale (Step 5).
+1. Separe `plan_task` no último `#`: à esquerda, o caminho do plano canônico; à direita, o id da tarefa. O caminho só pode ter letras, dígitos, `.`, `_`, `/` e `-`; o id precisa ser `Task ` seguido só de letras, dígitos e pontos. Fora disso, escale (Step 5).
 2. Leia a tarefa, com os dois valores entre aspas e sem colar texto do plano no comando:
 
    ```bash
    node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-check.mjs" extract "<caminho do plano>" "<Task id>"
    ```
 
-3. Siga os passos 3 a 6 de "Depois do gate" da `devflow:prevc-execution`: reavalie os três sinais, chame `decide` com `--blocked-by-gate=false` e `--floor=<target_depth da story>`, reescreva a tarefa e a linha do mapa, rode `check` até sair com 0, faça o commit `docs(plan): detalha o bloco pós-<gate>` e a revisão curta.
-4. **Atualize a story** em `stories.yaml`: `depth` recebe o nível devolvido, `target_depth` sai, e `description` e `acceptance` são reescritos a partir da tarefa detalhada. Sem isso, `to-detail` devolve a mesma story para sempre.
+3. Se a tarefa já não está em esboço (detalhamento interrompido antes da aprovação), vá direto ao item 5.
+4. Siga os passos 3 a 5 de "Depois do gate" da `devflow:prevc-execution`: reavalie os três sinais, chame `decide` com `--blocked-by-gate=false` e `--floor=<target_depth da story>`, reescreva a tarefa e a linha do mapa, rode `check` até sair com 0 e faça a revisão curta. Ainda não faça commit.
 5. **Aprovação:**
    - `assisted` → pare e mostre as tarefas detalhadas ao usuário, no formato do relatório do Step 5 com `Reason: detalhamento pós-gate aguardando aprovação`. "continue" aprova; qualquer outra resposta é orientação para refazer o detalhamento.
    - `autonomous` → a revisão curta decide. BLOCK → Step 5.
-6. Volte ao Step 2.
+6. Aprovado: faça o commit só do plano, `docs(plan): detalha o bloco pós-<gate>`.
+7. **Atualize a story** em `stories.yaml`: `depth` recebe o nível devolvido, `target_depth` sai, e `description` e `acceptance` são reescritos a partir da tarefa detalhada. Sem isso, `to-detail` devolve a mesma story para sempre.
+8. Volte ao Step 2.
 ````
 
 - [ ] **Step 5: Registrar o resultado do gate no Step 4**
@@ -1033,20 +1060,30 @@ Uma story em esboço não é executada: ela é detalhada, como em "Depois do gat
 Logo depois da linha `**If all gates pass:**`, insira:
 
 ```markdown
-**Story de gate (`gate: true`):** antes do commit, registre na tarefa de `plan_task` a linha `**Resultado do gate:** aprovado — <resumo>` ou `**Resultado do gate:** reprovado — <resumo>`, e inclua o plano no commit. Gate reprovado → `status: escalated`, `error: "gate reprovado — <resumo>"` e Step 5, em qualquer autonomia: as stories destravadas por ele voltam para a fase P.
+**Story de gate (`gate: true`):** registre na tarefa de `plan_task` a linha `**Resultado do gate:** aprovado — <resumo>` ou `**Resultado do gate:** reprovado — <resumo>`.
+- Aprovado → siga os itens abaixo e inclua o plano no commit.
+- Reprovado → faça o commit só do plano (`docs(plan): gate <story.id> reprovado`), **não** siga os itens abaixo nem marque `completed`; marque `status: escalated`, `error: "gate reprovado — <resumo>"` e vá ao Step 5, em qualquer autonomia. As stories destravadas por ele voltam para a fase P.
 ```
 
-- [ ] **Step 6: Acrescentar anti-patterns**
+- [ ] **Step 6: Acrescentar o desvio de contrato ao Step 3**
+
+Logo antes da linha `**3e. Quality gates:**`, insira:
+
+```markdown
+**Desvio de contrato:** numa story com `strict: true`, mudar uma assinatura da interface é replanejamento, porque outras stories a consomem: pare e vá ao Step 5, em qualquer autonomia. Numa story em contrato comum, atualize a tarefa no plano canônico antes de escrever o código.
+```
+
+- [ ] **Step 7: Acrescentar anti-patterns**
 
 Logo depois da linha `| "Decompose a large story mid-loop" | If a story is too large, escalate. Re-planning happens in P phase. |`, insira:
 
 ```markdown
 | "Detalhar a story em esboço é replanejar" | Não é: o detalhamento pós-gate estava no plano aprovado (Step 2.5). Replanejamento é gate reprovado ou mudança de contrato strict — esses escalam. |
-| "Vou pôr o título da story no JSON do to-detail" | O JSON leva só id, status, depth, gate e blocked_by. Texto de story ou de plano pode fechar o heredoc. |
+| "Vou pôr o título da story no JSON do to-detail" | O JSON leva só id, status, depth, gate, blocked_by, strict, target_depth e has_plan_task. Texto de story ou de plano pode fechar o heredoc. |
 | "--parallel vale mais que a trava de profundidade" | Não vale: com `depth`, o AO não entrega o contrato ao worker. Só `planning.depth: full` libera o paralelismo. |
 ```
 
-- [ ] **Step 7: Rodar a ligação e os testes existentes**
+- [ ] **Step 8: Rodar a ligação e os testes existentes**
 
 ```bash
 node --test tests/validation/test-plan-depth-skill-wiring.mjs tests/omp/test-autonomous-loop-omp-branch.mjs tests/validation/test-structural.mjs tests/validation/test-tdd-enforcement.mjs tests/orchestrator/ tests/scripts/test-skill-node-clis.mjs
@@ -1054,7 +1091,7 @@ node --test tests/validation/test-plan-depth-skill-wiring.mjs tests/omp/test-aut
 
 Esperado: PASS
 
-- [ ] **Step 8: Commit**
+- [ ] **Step 9: Commit**
 
 ```bash
 git add skills/autonomous-loop/SKILL.md tests/validation/test-plan-depth-skill-wiring.mjs
@@ -1073,7 +1110,7 @@ git commit -m "feat(autonomous-loop): seleção por profundidade e trava do AO"
 
 **Interfaces:**
 - Consumes: todas as tarefas anteriores
-- Produces: em `## [Unreleased]`, a seção `### Changed — Profundidade adaptativa dos planos (ADR-016)` com: o comportamento novo (três níveis, mapa aprovado em supervised, execução em blocos, detalhamento pós-gate); o escape `planning.depth: full`; planos antigos contam como todo completo; o efeito no AO (planos com profundidade rodam em sequência, com o motivo do `ao spawn`); libs e CLIs novos (`plan-depth.mjs`, `plan-depth-decision.mjs`, `plan-depth-check.mjs`, `readPlanningDepth`, `readyGates`, `storiesToDetail`, `countWithDepth`); `orchestrator-dispatch.mjs` e `path-resolver.mjs` passam a sair com 2 para subcomando desconhecido; skills alteradas
+- Produces: em `## [Unreleased]`, a seção `### Changed — Profundidade adaptativa dos planos (ADR-016)` com: o comportamento novo (três níveis, mapa aprovado em supervised, execução em blocos, detalhamento pós-gate); o escape `planning.depth: full`; planos antigos contam como todo completo; o efeito no AO (planos com profundidade rodam em sequência, com o motivo do `ao spawn`); libs e CLIs novos (`plan-depth.mjs`, `plan-depth-decision.mjs`, `plan-depth-check.mjs`, `readPlanningDepth`, `readyGates`, `storiesToDetail`, `countWithDepth`); `orchestrator-dispatch.mjs` e `path-resolver.mjs` passam a sair com 2 para subcomando desconhecido, e o `orchestrator-dispatch.mjs` detecta execução direta por `realpath`; skills alteradas
 - Produces: handoff com o estado ao fim da fase E e o próximo passo (fase V)
 
 **Casos de teste:**
