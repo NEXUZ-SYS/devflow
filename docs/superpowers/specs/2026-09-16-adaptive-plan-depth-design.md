@@ -2,7 +2,7 @@
 
 **Data:** 2026-09-16
 **Workflow PREVC:** `adaptive-plan-depth` · **Escala:** MEDIUM · **Autonomia:** supervised
-**Status:** design aprovado seção a seção no brainstorming; revisado pelo arquiteto (Step 3); spec em revisão do usuário
+**Status:** aprovado; revisado pelo arquiteto (Step 3) e na fase R (achados de viabilidade e segurança incorporados em 2026-09-16)
 
 ---
 
@@ -50,6 +50,8 @@ pelo humano quando a autonomia pede e é conferida mecanicamente por um verifica
 - **Mudar a fase V.** `requiredSignals` continua declarado à mão (ADR-013), nunca inferido
   da profundidade.
 - **Mudar o planejamento interno do worker do AO** além do prompt que ele recebe.
+- **Canal de contrato para workers do AO** (ponteiro + hash, ou entrega por arquivo quando o `ao`
+  suportar). Na v1 o modo paralelo do AO só roda com stories legadas (decisão 10).
 - **Resolver a divergência DevFlow × dotcontext sobre a fase C** (ver "Achados fora do
   escopo").
 
@@ -66,6 +68,7 @@ pelo humano quando a autonomia pede e é conferida mecanicamente por um verifica
 | 7 | Abordagem | Inferir dos artefatos existentes com uma lib de decisão (A agora, B depois) |
 | 8 | Quem aprova o bloco detalhado na fase E | Supervised e assisted: o usuário. Autonomous: o agente, numa revisão curta que escala em BLOCK |
 | 9 | Profundidade no SMALL | Mesma regra das outras escalas. SMALL é um ajuste pouco maior que um bug e não precisa de plano detalhado |
+| 10 | AO paralelo com planos que têm profundidade | Na v1, só com stories legadas. O `ao spawn` não entrega o corpo de um contrato ao worker (achado R1 da fase R) |
 
 ## Arquitetura
 
@@ -174,9 +177,15 @@ marcações.
 
 #### Gramática
 
+- **Fim de linha:** `\r\n` e `\r` viram `\n` antes de qualquer leitura.
 - **Tarefa:** seção iniciada por `### Task <id>: <título>`, com `<id>` casando
-  `[A-Za-z0-9.]+` (aceita `7`, `7b`, `A0`, `1.4`). Os ids são imutáveis depois da fase P,
-  porque `plan_task` e o ledger do SDD dependem deles.
+  `[A-Za-z0-9.]+` (aceita `7`, `7b`, `A0`, `1.4`). A seção termina antes do próximo cabeçalho de
+  nível 1 a 3 fora de bloco cercado. Os ids são imutáveis depois da fase P, porque `plan_task` e
+  o rastreio de progresso dependem deles.
+- **Marcações** (`**Profundidade:**`, `**Gate:**`, `**Destrava com:**`, `**Resultado do gate:**`,
+  `**Casos de teste:**`, `**Contexto da decisão:**`, `**Aprovação do mapa:**`) só valem no início
+  da linha e fora de bloco cercado. Vale a primeira ocorrência dentro da tarefa (ou do mapa).
+  Marcação no meio de uma frase é texto.
 - **Linha de profundidade**, logo abaixo de `**Agent:**`:
 
   ```
@@ -185,10 +194,12 @@ marcações.
 
   - `<nível>` é `completo`, `contrato` ou `esboço → <completo|contrato>`, seguido de
     ` (strict)` quando for o caso.
-  - Os separadores são exatamente ` · ` (U+00B7) e ` → ` (U+2192). Grafias como `->` ou `|`
-    são rejeitadas.
+  - A linha é dividida só nos dois primeiros ` · ` (U+00B7). O motivo pode conter ` · `. A seta
+    é ` → ` (U+2192). Grafias como `->` ou `|` são rejeitadas.
   - `<códigos>` são os de `reasons`, separados por `, `, lidos como conjunto. `—` significa
     nenhum sinal.
+- **Casos de teste:** itens `- ` contíguos logo abaixo de `**Casos de teste:**`, sem linha em
+  branco entre eles.
 - **Gate**, na tarefa que valida algo de que outras dependem: `**Gate:** <o que valida>`.
   Uma tarefa em esboço também pode ser gate (gates encadeados).
 - **Destrava com**, na tarefa bloqueada: `**Destrava com:** Task 2` ou
@@ -196,6 +207,8 @@ marcações.
   concluírem. A linha continua no plano depois do detalhamento, como histórico.
 - **Resultado do gate**, escrito na tarefa de gate quando ela conclui:
   `**Resultado do gate:** aprovado — <resumo>` ou `**Resultado do gate:** reprovado — <resumo>`.
+- **Mapa:** a seção `## Mapa de profundidade` termina antes do próximo cabeçalho de nível 1 a 3
+  fora de bloco cercado.
 
 #### Mapa no cabeçalho
 
@@ -309,9 +322,14 @@ planBlocks(markdown) → { tasks: string[], gate: string | null }[]   // blocos 
   A palavra depois da abertura é a linguagem. As linhas da cerca não contam no limite de
   10 linhas. Cabeçalhos e marcações dentro de blocos são ignorados, porque planos costumam
   trazer markdown de exemplo, inclusive cerca de 4 crases com cerca de 3 dentro.
+- **Sem regex que retrocede.** Cercas, linha de profundidade e linhas do mapa são lidas por
+  varredura de caracteres e `split`, nunca por regex com dois quantificadores ilimitados. Uma
+  linha de 100 mil caracteres é processada em menos de 200 ms (medido na fase R: a regex
+  ingênua de cerca levou 3,5 s e a de linha do mapa, 9,5 s com 1,6 mil caracteres).
 - **Plano legado:** nenhuma tarefa com `**Profundidade:**` e nenhum mapa. Sem
   `requireMap`, conta como todo completo e não gera achado. Com `requireMap`, gera
   `MAP_REQUIRED`.
+- O contrato completo (tipos de `Task` e `MapRow`, erros) está na Task 2 do plano.
 
 #### CLI — `scripts/plan-depth-check.mjs`
 
@@ -323,11 +341,17 @@ plan-depth-check.mjs blocks <plano.md>
 ```
 
 - `check` imprime o resultado de `checkPlan` em JSON. Saída 0 sem achados, 1 com achados, 2
-  para uso errado ou arquivo ilegível.
+  para uso errado ou arquivo recusado.
 - `extract` imprime o corpo da tarefa. Saída 1 quando a tarefa não existe.
 - `blocks` imprime `planBlocks` em JSON: um bloco fecha depois de cada tarefa de gate com
   tarefa em esboço dependendo dela. Adicionado no plano: calcular os blocos em prosa seria a
   regra de ordem que a skill não pode conter.
+- **Leitura segura do plano:** o caminho passa por `realpath` e precisa ficar dentro do
+  diretório de trabalho; o arquivo é aberto com `O_NONBLOCK`; `fstat` precisa indicar arquivo
+  regular; a leitura para em 1 MiB + 1 byte, e acima de 1 MiB a saída é 2. Isso recusa symlink
+  para `/dev/zero` (medido na fase R: `stat.size` 0 e `bad_alloc`), FIFO e arquivo gigante.
+- **Execução direta** detectada por `import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href`,
+  que funciona com espaço e symlink no caminho do plugin. Vale para os dois CLIs novos.
 
 #### Regras
 
@@ -337,12 +361,12 @@ plan-depth-check.mjs blocks <plano.md>
 | `TASK_HEADING_LEVEL` | Com mapa ou `--require-map`, há `## Task <id>:` ou `#### Task <id>:` fora de bloco cercado |
 | `MAP_PARTIAL` | Só parte das tarefas tem `**Profundidade:**` |
 | `MAP_MISSING` | Há tarefas com `**Profundidade:**`, mas o plano não tem `## Mapa de profundidade` |
-| `MAP_MISMATCH` | O mapa lista tarefas, níveis ou sinais diferentes dos das tarefas |
+| `MAP_MISMATCH` | O mapa lista tarefas, níveis ou sinais diferentes dos das tarefas. Linha de profundidade malformada conta como nível diferente; tarefa sem a linha só gera `MAP_PARTIAL` |
 | `MAP_NO_CONTEXT` | O mapa não tem a linha `**Contexto da decisão:**` |
 | `MAP_NO_APPROVAL` | O mapa não tem a linha `**Aprovação do mapa:**` |
-| `MAP_NOT_APPROVED` | Com `--autonomy=supervised`, a aprovação não é `usuário em <data>` |
+| `MAP_NOT_APPROVED` | Com `--autonomy=supervised`, a aprovação existe e não é `usuário em <data>` |
 | `DEPTH_LINE_MALFORMED` | A linha `**Profundidade:**` não segue a gramática |
-| `SIGNAL_UNKNOWN` | Uma tarefa declara código de sinal fora do vocabulário |
+| `SIGNAL_UNKNOWN` | Uma tarefa declara código de sinal fora do vocabulário, ou dois valores conflitantes |
 | `LEVEL_MISMATCH` | O nível, o `targetLevel` ou o `strict` escritos diferem do que `decideLevel` devolve para os sinais declarados |
 | `CONTRACT_BLOCK_TOO_LONG` | Tarefa em contrato tem bloco cercado com mais de 10 linhas de conteúdo |
 | `CONTRACT_BLOCK_UNLABELED` | Tarefa em contrato tem bloco que não é de shell (`bash`, `sh`, `shell`, `zsh`, `console`) sem `referência — não é a implementação` na primeira linha |
@@ -428,16 +452,28 @@ Isso preserva o "Execute all tasks from the plan without stopping" do SDD: ele e
 bloco inteiro sem parar, e a pausa acontece na `prevc-execution`, entre um bloco e o
 próximo. O fim do bloco é o sinal de que o gate concluiu.
 
+- **Tarefas concluídas ficam fora.** Depois de um detalhamento os blocos são recalculados e se
+  juntam. O executor recebe só as tarefas ainda não concluídas do bloco, segundo o rastreio do
+  modo: `plan getStatus` no Full, as caixas do `.context/plans/<slug>.md` no Lite e o ledger do
+  SDD no Minimal.
+- **Saída diferente de 0** de `check` ou `blocks`, ou `blocks` vazio, para a execução e vai ao
+  usuário.
+- **Plano sem mapa com `planning.depth: adaptive`.** A fase E não passa `--require-map`, para não
+  quebrar workflow que começou antes da atualização. Quando `check` devolve `legacy: true` nesse
+  caso, a skill avisa e pede confirmação ao usuário (em autonomous, escala). O vetor de CRLF
+  achado na fase R está fechado pela normalização do parser.
+
 **Depois do gate:**
 
 1. **Registrar o resultado** na tarefa de gate (`**Resultado do gate:**`).
 2. **Gate reprovado** escala para o usuário em qualquer autonomia. As tarefas destravadas
    por ele voltam para a fase P, e a execução não segue.
-3. **Gate aprovado:** reavaliar os sinais das tarefas destravadas com o que o gate
-   descobriu e chamar a lib com `blockedByGate: false` e `floor: <targetLevel anterior>`. O
-   nível aprovado na fase P é piso: pode subir, nunca baixar.
+3. **Gate aprovado:** reavaliar os três sinais restantes das tarefas destravadas com o que o
+   gate descobriu e chamar a lib com `blockedByGate: false` e `floor: <targetLevel anterior>`.
+   O nível aprovado na fase P é piso: pode subir, nunca baixar.
 4. **Reescrever essas tarefas** e as linhas delas no mapa, num commit próprio:
-   `docs(plan): detalha o bloco pós-<gate>`.
+   `docs(plan): detalha o bloco pós-<gate>`. No loop autônomo, atualizar também as stories
+   (seção 7).
 5. **Rodar o verificador** sobre o plano reescrito.
 6. **Revisão curta do bloco:** Step 3 (viabilidade) e Step R.x (conflito com ADR) do
    `prevc-review`, só sobre as tarefas novas.
@@ -528,60 +564,65 @@ Em `templates/stories-schema.yaml`:
   inteira via `plan-depth-check.mjs extract`.
 - **`acceptance`** não existia. O Step 1.7 já citava "title + acceptance", sem campo
   correspondente.
-- O detalhamento atualiza `depth`, remove `target_depth` e reescreve `description` e
-  `acceptance`.
-- **Story legada** (sem `depth`) segue o comportamento atual.
+- **O detalhamento atualiza as stories**, além do plano: `depth`, remove `target_depth` e
+  reescreve `description` e `acceptance`. Sem isso a story continua em esboço, `to-detail` a
+  devolve em toda iteração e o loop trava.
+- **Story legada** (arquivo em que nenhuma story tem `depth`) segue o comportamento atual.
+
+#### Falha fechada
+
+Aplicada pelas libs do orquestrador antes de filtrar:
+
+- `gate` presente e não booleano (`"true"`, `1`, `"yes"`) lança erro.
+- `depth` presente (inclusive `null` e `''`) e, depois de NFC, fora de `completo`, `contrato`
+  e `esboço` lança erro.
+- `depth` ausente lança erro quando alguma story do arquivo tem `depth`, ou quando a própria
+  story tem `plan_task`, `target_depth`, `strict` ou `acceptance`.
+- Em arquivo com `depth`, dependência para id inexistente e id duplicado lançam erro.
+- Conjuntos de ids usam `Set` ou `Map`, nunca objeto literal (`toString` e `__proto__` não
+  podem "existir").
 
 #### Libs e CLIs
 
 Pela regra SI-1 (`tests/scripts/test-skill-node-clis.mjs`), skill não chama lib com
 `node -e` interpolado. Toda função nova que a skill usa ganha subcomando de CLI.
 
-- **`scripts/lib/orchestrator-waves.mjs`:**
-  - `readyStories` passa a excluir stories em esboço e stories com `gate: true`.
-  - Nova `readyGates(stories, doneIds, inFlightIds)`: stories `gate: true`, fora de esboço,
-    fora de execução, com todas as dependências concluídas.
-  - Nova `storiesToDetail(stories, doneIds)`: stories em esboço com todas as dependências
-    concluídas.
-  - **Falha fechada** para story com `depth`: valor normalizado para NFC e fora do
-    vocabulário lança erro, e dependência para id inexistente lança erro. Story legada
-    mantém o descarte silencioso de hoje ("Deps para ids inexistentes são ignoradas").
-- **`scripts/lib/orchestrator-dispatch.mjs`** ganha os subcomandos `ready`, `ready-gates` e
-  `to-detail`. Leem `{ stories, doneIds, inFlightIds, maxWidth }` em JSON pela entrada
-  padrão e imprimem a lista de ids. Erro da lib sai com código diferente de 0.
-- **`scripts/lib/orchestrator-templates.mjs`** ganha `workerPrompt({ story, taskBody })` e o
-  subcomando `worker-prompt --out <arquivo>`, que lê o JSON pela entrada padrão e grava o
-  prompt no arquivo. O prompt é `/devflow scale:SMALL <título>`, o corpo da tarefa e o
-  `acceptance`. Lança erro para story em esboço, para story `gate: true` e para story com
-  `depth` sem `taskBody`. Story legada gera o prompt de hoje, com título e `description`.
+- **`scripts/lib/orchestrator-waves.mjs`:** `readyStories` passa a excluir stories em esboço e
+  de gate; nova `readyGates(stories, doneIds, inFlightIds)`; nova
+  `storiesToDetail(stories, doneIds)`.
+- **`scripts/lib/orchestrator-dispatch.mjs`:** subcomandos `ready`, `ready-gates`, `to-detail` e
+  `count-with-depth`, com JSON pela entrada padrão limitado a 256 KiB. `doneIds` e
+  `inFlightIds` ausentes valem `[]`; `maxWidth` ausente vale `Infinity`. Erro da lib ou JSON
+  inválido: stderr e saída 1. Subcomando desconhecido passa a sair com 2 (hoje sai com 0 em
+  silêncio, o que esconderia um subcomando inexistente).
+- **`scripts/runner-lib.mjs`:** `getNextStory`, usado pelo `devflow-runner`, ignora stories em
+  esboço. O runner não detalha; quando só sobra esboço, ele para.
+- **O JSON enviado aos CLIs** leva só `id`, `status`, `depth`, `gate` e `blocked_by`. Título,
+  descrição e corpo nunca entram, porque uma linha do texto poderia fechar o heredoc.
 
 #### Loop sequencial (`autonomous-loop`, Step 2)
 
-Uma story em esboço com todas as dependências concluídas não é executada: entra no
-detalhamento da seção 5. Uma story de gate executa normalmente e, ao concluir, dispara o
-passo "Depois do gate".
+A cada iteração, nesta ordem:
 
-#### Modo paralelo do AO (Step 1.7)
+1. `to-detail` → detalhar a story (seção 5, "Depois do gate"), com aprovação do usuário em
+   assisted e do agente em autonomous (BLOCK escala);
+2. `ready-gates` → executar a story de gate, registrar o resultado; gate reprovado escala;
+3. `ready` → executar a próxima story.
 
-- **Gate nunca vira worker.** O worker nasce da `main` e abre um PR que não é mergeado
-  durante a fase E, então o resultado do gate não estaria disponível para o detalhamento.
-  A story de gate roda na sessão principal.
-- **A cada iteração do polling**, nesta ordem, sem parar o polling:
-  1. `to-detail` → detalhar (bloqueia novos spawns);
-  2. `ready-gates` → executar o gate na sessão principal (bloqueia novos spawns);
-  3. `ready` → spawn dos workers.
-- **Erro de DAG** só quando as três listas estão vazias, nada está em execução e nem toda
-  story está em estado terminal. Hoje o Step 1.7 trata "prontas vazia" como erro, o que
-  mataria o loop no primeiro esboço.
-- **Prompt do worker.** O worker não vê o plano da branch de feature, então o prompt leva o
-  corpo da tarefa. O prompt é gerado em arquivo por `worker-prompt --out` e **nunca**
-  escrito como texto literal dentro de um comando de shell: o corpo de um contrato é cheio de
-  crases, e crase entre aspas duplas executa comando. Como o `ao spawn` recebe o conteúdo
-  (flag de arquivo, stdin ou `--prompt "$(cat <arquivo>)"`) é fato de ferramenta externa, a
-  confirmar no docs-mcp ao escrever o plano (ADR-009). Qualquer das três formas é segura,
-  porque o conteúdo não é reinterpretado pelo shell.
-- Os workers rodam `scale:SMALL` e, pela decisão 9, também planejam por nível. Os limites
-  do trabalho continuam fixados pelo contrato que a sessão principal envia.
+Sem nada nas três listas e sem story em andamento, o loop encerra com o relatório atual.
+
+#### Modo paralelo do AO (Step 1.6)
+
+- **Na v1, só com stories legadas.** Se `count-with-depth` devolve mais que 0, a decisão é
+  `sequential`, com o aviso: "plano com profundidade: o AO não entrega o contrato ao worker;
+  use `planning.depth: full` para paralelizar". `--parallel` não sobrepõe, com a mesma
+  precedência de `AO_OK=false`.
+- **Por quê.** No `ao` 0.9.5 instalado (`ao-cli/dist/commands/spawn.js`), `--prompt` troca
+  quebras de linha por espaço, recusa mais de 4096 caracteres e não existe entrada por arquivo
+  nem stdin. O corpo de um contrato não chega ao worker. A alternativa de ponteiro + hash foi
+  descartada na v1: o worker sem permissões leria arquivo fora da worktree e a conferência do
+  hash ficaria a cargo do LLM, não de um controle mecânico.
+- O Step 1.7 continua igual para stories legadas.
 
 #### `parallel-dispatch`
 
@@ -591,10 +632,12 @@ proíbe despachar tarefa em esboço ou tarefa de gate.
 ### 8. Compatibilidade e rollout
 
 - **Plano legado** (sem mapa e sem linha de profundidade) conta como todo completo na fase E.
-  Workflow em andamento não muda de comportamento no meio. O `--require-map` só entra em
-  planos escritos depois da mudança, no Step 5.5.
-- **CHANGELOG:** entrada em `### Changed` descrevendo a mudança de comportamento e o escape
+  Workflow em andamento não muda de comportamento no meio: o `--require-map` só entra no Step
+  5.5 de planos novos, e a fase E só pede confirmação quando encontra plano sem mapa.
+- **Projetos com AO:** planos novos com profundidade rodam no loop sequencial. Para paralelizar,
   `planning.depth: full`.
+- **CHANGELOG:** entrada em `### Changed` descrevendo a mudança de comportamento, o escape
+  `planning.depth: full` e o efeito no AO.
 - **Versão:** o repositório usa `versioning: pipeline` (conferido com
   `devflow-config.mjs read-versioning`). O bump sai do `release.yml`; nada é editado à mão.
 - **Alcance em projetos-cliente:** a qualidade dos sinais depende das camadas de knowledge
@@ -605,21 +648,20 @@ proíbe despachar tarefa em esboço ou tarefa de gate.
 
 | ADR | O que exige | Como o design atende |
 |---|---|---|
-| 011 | Todo campo de `.devflow.yaml` lido por `devflow-config.mjs` | `readPlanningDepth` e `read-planning-depth` no parser único |
-| 013 | `requiredSignals` declarado, não inferido; nada de sinal por path (D2) | A fase V não muda; `definesSharedContract` vem do grafo do plano |
-| 006 | Paths por `context-paths.mjs`; não criar arquivos em `docs/`, `agents/`, `skills/`, `plans/` por mecanismo DevFlow | Índice de ADRs por `resolveAdrPath()`; o detalhamento reescreve o plano que o `writing-plans` criou |
-| 009 | Fato de ferramenta externa vem do docs-mcp | Entrega do prompt ao `ao spawn` confirmada no docs-mcp |
+| 011 | Todo campo de `.devflow.yaml` lido por `devflow-config.mjs` | `readPlanningDepth` e `read-planning-depth` no parser único; a `prevc-review` lê o valor pelo CLI |
+| 013 | `requiredSignals` declarado, não inferido; nada de sinal por path (D2); nada de código inline no argv | A fase V não muda; `definesSharedContract` vem do grafo do plano; JSON dos CLIs só por stdin |
+| 006 | Paths por `context-paths.mjs`; não criar arquivos em `docs/`, `agents/`, `skills/`, `plans/` por mecanismo DevFlow | Índice de ADRs por `path-resolver.mjs`; o detalhamento reescreve o plano que o `writing-plans` criou |
+| 009 | Fato de ferramenta externa não vem de memória | O limite do `ao spawn` foi conferido no código do `ao` 0.9.5 instalado |
 | 010 | Skill consome knowledge, não duplica | O Step 4b consulta o knowledge carregado no Step 1 |
-| 014 | Não injetar conteúdo de entregável no system prompt; handoff é ponteiro | O prompt do worker não é injeção de hook no system prompt: é o pedido que a sessão principal envia, com texto do plano revisado no próprio workflow |
+| 014 | Não carregar conteúdo não-confiável como instrução; contenção por `realpath` | Nenhum texto de plano vai a worker do AO na v1; o verificador lê o plano com contenção por `realpath` |
 
 **ADR nova (016).** A decisão tem alternativas descartadas (B e C) e cria regras
-recorrentes, então o Step 3.5 deve oferecer uma ADR. O número é 016, porque a 015 está na
-branch `feature/traceability-progress-integration`. Guardrails candidatas:
+recorrentes. Guardrails:
 
 - SEMPRE decidir o nível por `plan-depth.mjs`; nunca em prosa.
 - NUNCA inferir sinal ou nível pelo path dos arquivos.
 - NUNCA executar tarefa em esboço; detalhar antes.
-- NUNCA despachar gate para worker do AO; o gate roda na sessão principal.
+- NUNCA usar o modo paralelo do AO com stories que têm `depth` (v1).
 - SEMPRE aprovação humana do mapa em supervised e do bloco detalhado em supervised e assisted.
 - NUNCA derivar `requiredSignals` da profundidade.
 - NUNCA escrever texto do plano como literal dentro de comando de shell.
@@ -631,14 +673,15 @@ Todos testam comportamento (entrada → saída). Nenhum teste só procura texto 
 
 | Arquivo | Tipo | Cobre |
 |---|---|---|
-| `tests/validation/test-plan-depth-decision.mjs` | unit | Casos de cada passo da regra; laço sobre as 48 combinações (4 sinais × criticidade ausente, `baixa` ou `alta`) conferindo invariantes sem copiar a regra; `floor` nunca baixa e o nível nunca fica abaixo dele; `TypeError` para entradas inválidas |
-| `tests/lib/test-plan-depth-check.mjs` | unit | Um plano válido passa; cada código da tabela de regras tem um plano de exemplo que falha com ele; bloco de 10 linhas passa e de 11 falha; cerca de 4 crases com cerca de 3 dentro; sinais em outra ordem não geram `LEVEL_MISMATCH`; ids `7b`, `A0` e `1.4`; `extractTask` |
-| `tests/lib/test-devflow-config-planning-depth.mjs` | unit | Chave ausente, valor vazio, `adaptive`, `full`, valor com aspas, valor desconhecido, comentário na linha; `depth:` de outro bloco não é lido |
-| `tests/orchestrator/orchestrator-waves.test.mjs` | unit | Esboço e gate fora de `readyStories`; `readyGates`; `storiesToDetail`; `esboço` em NFD tratado como esboço; falha fechada para `depth` inválido e dependência inexistente em story nova; story legada inalterada |
-| `tests/orchestrator/orchestrator-templates.test.mjs` | unit | `workerPrompt` com corpo e `acceptance`; recusa de esboço e de gate; prompt legado |
-| `tests/scripts/test-skill-node-clis.mjs` | unit | Estende o SI-1 com `ready`, `ready-gates`, `to-detail` e `worker-prompt` via CLI |
-| `tests/e2e/plan-depth.e2e.test.mjs` | E2E | CLIs reais como subprocesso: `decide` (inclusive flag ausente → saída 2) e `batch`; `check` e `extract` sobre os planos de exemplo (código de saída e JSON); `read-planning-depth` sobre `.devflow.yaml` criado em diretório temporário |
-| `tests/validation/test-plan-depth-skill-wiring.mjs` | unit | Extrai das skills alteradas as chamadas aos scripts nas três grafias usadas hoje (`node "${CLAUDE_PLUGIN_ROOT}/scripts/..."`, `node ${CLAUDE_PLUGIN_ROOT}/scripts/...` e `node "$CLAUDE_PLUGIN_ROOT/scripts/..."`); executa cada uma contra uma fixture, com `input: ""` nos subcomandos que leem stdin, e confere que o script existe e aceita o subcomando |
+| `tests/validation/test-plan-depth-decision.mjs` | unit | Casos de cada passo da regra; laço sobre as 48 combinações conferindo invariantes; `floor` nunca baixa; `TypeError` para entradas inválidas |
+| `tests/lib/test-plan-depth-check.mjs` | unit | Plano válido passa; cada código tem um plano de exemplo; bloco de 10 linhas passa e de 11 falha; cerca de 4 crases com cerca de 3 dentro; CRLF; marcação no meio da frase é texto; linha de 100 mil caracteres em menos de 200 ms; sinais em outra ordem; ids `7b`, `A0` e `1.4`; `extractTask` e `planBlocks` |
+| `tests/lib/test-devflow-config-planning-depth.mjs` | unit | Chave ausente, vazia, `adaptive`, `full`, com aspas, desconhecida, com comentário; `depth:` de outro bloco não é lido |
+| `tests/orchestrator/orchestrator-waves.test.mjs` | unit | Esboço e gate fora de `readyStories`; `readyGates`; `storiesToDetail`; NFD; todas as regras de falha fechada; story legada inalterada |
+| `tests/orchestrator/orchestrator-dispatch.test.mjs` e `tests/scripts/test-skill-node-clis.mjs` | unit | `ready`, `ready-gates`, `to-detail` e `count-with-depth` via CLI; JSON acima de 256 KiB; subcomando desconhecido sai com 2 |
+| `tests/runner/test-runner-lib.mjs` | unit | `getNextStory` ignora esboço e devolve `null` quando só sobra esboço |
+| `tests/validation/test-adr-path-resolver.mjs` | unit | `path-resolver.mjs` com subcomando desconhecido sai com 2 |
+| `tests/e2e/plan-depth.e2e.test.mjs` | E2E | CLIs reais como subprocesso: `decide` (flag ausente, repetida ou desconhecida → 2) e `batch` (chave desconhecida → 2); `check`, `extract` e `blocks` sobre os planos de exemplo; caminho fora do diretório, symlink, FIFO e arquivo acima de 1 MiB → 2; `read-planning-depth` sobre `.devflow.yaml` em diretório temporário |
+| `tests/validation/test-plan-depth-skill-wiring.mjs` | unit | Extrai das skills alteradas as chamadas aos scripts nas três grafias usadas hoje; executa cada uma contra uma fixture, com `input` sempre definido; confere que o script sai com 2 para um subcomando falso (sonda válida) e com 0 ou 1 para o real |
 
 Os planos de exemplo ficam em `tests/fixtures/plan-depth/` e os testes só os leem.
 
@@ -655,9 +698,12 @@ fica fora da execução sem aviso.
   annotation" no `prevc-planning`, além de trechos do `prevc-flow` e do `using-devflow`.
 - `tests/validation/test-skill-adr-refs.mjs`
 - `tests/validation/test-structural.mjs`
+- `tests/validation/test-adr-path-resolver.mjs`
 - `tests/omp/test-phase-skills-roles.mjs`, `tests/omp/test-autonomous-loop-omp-branch.mjs`,
   `tests/omp/test-parallel-dispatch-omp-branch.mjs`
 - `tests/scripts/test-skill-node-clis.mjs`
+- `tests/orchestrator/orchestrator-dispatch.test.mjs`, `tests/runner/test-runner-lib.mjs`
+- `tests/instinct/test-config-interview.mjs`
 - `tests/skills/test-prevc-execution-security-escalation.sh` (roda no `run-e2e.sh`)
 
 Linha de base: `bash tests/run-unit.sh` → 2259 testes, 185 suítes, 0 falhas.
@@ -683,13 +729,14 @@ falhar, a regra de decisão volta para discussão antes do merge.
 | Risco | Mitigação |
 |---|---|
 | O `writing-plans` insiste em pôr código em tarefa de contrato, por causa do "No Placeholders" | O Step 4c declara a precedência do nível; `CONTRACT_BLOCK_TOO_LONG` e `CONTRACT_BLOCK_UNLABELED` pegam o que escapar |
-| O 4b é pulado e o plano sai sem marcações, passando como legado | `--require-map` no Step 5.5 e na fase R quando `planning.depth` é `adaptive` |
+| O 4b é pulado e o plano sai sem marcações, passando como legado | `--require-map` no Step 5.5 e na fase R quando `planning.depth` é `adaptive`; na fase E, confirmação do usuário |
+| Plano com CRLF vira legado e passa sem checagem | Normalização de fim de linha no parser, com fixture |
 | O SDD executa o plano inteiro sem parar e implementa uma tarefa em esboço | Execução em blocos: o SDD só recebe as tarefas até o próximo gate |
-| Sinal mal avaliado (tema crítico marcado `false`) | A fase R revisa. No SMALL não há fase R; risco aceito na decisão 9, porque o plano é pequeno e o tema crítico no pedido já sobe o nível |
-| Flag digitada errado no CLI vira `false` e baixa o nível | O CLI exige as quatro flags e sai com 2 para flag ausente ou desconhecida |
-| O `superpowers` muda o formato `### Task N:` | `TASK_HEADING_LEVEL` e `MAP_MISMATCH` falham alto com mapa ou `--require-map` |
-| Texto do plano executado pelo shell no `ao spawn` | Prompt sempre em arquivo, gerado pelo CLI; nunca literal num comando |
-| Story em esboço despachada por dependência mal escrita | `readyStories` falha fechada para story nova com dependência inexistente ou `depth` inválido, e normaliza NFC |
+| Sinal mal avaliado (ex.: contrato consumido por duas tarefas sem `definesSharedContract`) | A fase R revisa (este plano teve três casos pegos assim). No SMALL não há fase R; risco aceito na decisão 9 |
+| Flag digitada errado no CLI vira `false` e baixa o nível | O CLI exige as quatro flags e sai com 2 para flag ausente, repetida ou desconhecida |
+| ReDoS ou leitura de `/dev/zero`/FIFO trava as fases P, R e E | Parser sem regex que retrocede; leitura com `fstat`, `O_NONBLOCK`, teto de 1 MiB e contenção por `realpath` |
+| Story de gate ou em esboço escapa por tipo errado (`gate: "true"`, `depth` ausente) | Falha fechada nas libs do orquestrador (seção 7) |
+| Projetos com AO perdem paralelismo em planos novos | Escape `planning.depth: full`; canal de contrato para workers fica no backlog |
 | Gate reprovado seguido de detalhamento | Resultado do gate registrado; reprovado escala e volta para a fase P |
 | Detalhamento pós-gate vira gargalo em supervised | Uma pausa por gate, não por tarefa |
 
@@ -701,7 +748,7 @@ falhar, a regra de decisão volta para discussão antes do merge.
   `C: skipped — Not required for scale MEDIUM`.
 
 O contrato detalhado de cada função (tipos de `Task`, `MapRow`, erros) está no plano:
-`docs/superpowers/plans/2026-09-16-adaptive-plan-depth.md`, Tasks 1 a 7.
+`docs/superpowers/plans/2026-09-16-adaptive-plan-depth.md`, Tasks 1 a 6.
 
 ## Mapa de arquivos
 
@@ -713,29 +760,31 @@ O contrato detalhado de cada função (tipos de `Task`, `MapRow`, erros) está n
   `tests/lib/test-devflow-config-planning-depth.mjs`, `tests/e2e/plan-depth.e2e.test.mjs`,
   `tests/validation/test-plan-depth-skill-wiring.mjs`
 - `tests/fixtures/plan-depth/*.md`
-- ADR-016, via `adr-builder`, com o índice regenerado por `scripts/adr-update-index.mjs`
 
 **Alterados**
 
 - `scripts/lib/devflow-config.mjs` — `readPlanningDepth` e `read-planning-depth`
 - `scripts/lib/orchestrator-waves.mjs` — `readyStories` sem esboço e gate, `readyGates`,
-  `storiesToDetail`, falha fechada para story nova
-- `scripts/lib/orchestrator-dispatch.mjs` — subcomandos `ready`, `ready-gates`, `to-detail`
-- `scripts/lib/orchestrator-templates.mjs` — `workerPrompt` e `worker-prompt --out`
+  `storiesToDetail`, falha fechada
+- `scripts/lib/orchestrator-dispatch.mjs` — `ready`, `ready-gates`, `to-detail`,
+  `count-with-depth`; subcomando desconhecido sai com 2
+- `scripts/runner-lib.mjs` — `getNextStory` ignora esboço
+- `scripts/lib/path-resolver.mjs` — subcomando desconhecido sai com 2
 - `templates/stories-schema.yaml` — `depth`, `target_depth`, `strict`, `gate`, `acceptance`,
   `plan_task`
 - `skills/prevc-planning/SKILL.md` — Step 4 (4a/4b/4c, mapa, gramática, `### Task N:`),
   Step 4.5 (depois do verificador, uma tarefa por story), Step 5.5, Step 6
-- `skills/prevc-review/SKILL.md` — critério profundidade, granularidade, esboço
-- `skills/prevc-execution/SKILL.md` — plano canônico, blocos por modo, resultado do gate,
-  detalhamento, desvio de contrato, gate da fase E
-- `skills/autonomous-loop/SKILL.md` — Step 2 (esboço e gate), Step 1.7 (três listas por
-  iteração, gate na sessão principal, prompt em arquivo), exceção ao "Re-planning happens
-  in P phase"
+- `skills/prevc-review/SKILL.md` — critério profundidade (lendo `planning.depth` pelo CLI),
+  granularidade, esboço
+- `skills/prevc-execution/SKILL.md` — plano canônico, blocos por modo, tarefas concluídas fora do
+  bloco, resultado do gate, detalhamento, desvio de contrato, gate da fase E
+- `skills/autonomous-loop/SKILL.md` — Step 1.6 (AO só com stories legadas), Step 2 (três listas
+  por iteração, gate no loop, stories atualizadas no detalhamento), exceção ao "Re-planning
+  happens in P phase"
 - `skills/parallel-dispatch/SKILL.md` — `Depth:` e proibição de esboço e gate
 - `skills/config/SKILL.md` — documentação de `planning.depth`
 - `skills/prevc-flow/SKILL.md` — descrição do assisted e linha E da tabela de autonomia
 - `references/skills-map.md`, `skills/using-devflow/SKILL.md` — menções ao contrato do plano
-- `tests/orchestrator/orchestrator-waves.test.mjs`,
-  `tests/orchestrator/orchestrator-templates.test.mjs`, `tests/scripts/test-skill-node-clis.mjs`
+- `.context/engineering/adrs/016-adaptive-plan-depth-v1.0.0.md` — guardrail do AO
+- testes existentes listados na tabela de testes
 - `CHANGELOG.md`

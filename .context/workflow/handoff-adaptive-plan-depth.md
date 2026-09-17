@@ -1,6 +1,6 @@
 # Handoff — profundidade adaptativa dos planos (feature/adaptive-plan-depth)
 
-> **Estado:** PREVC fase P concluída no gate (aguardando o usuário aprovar o avanço para R). Spec aprovado, ADR-016 criada (audit 13/13), plano canônico `docs/superpowers/plans/2026-09-16-adaptive-plan-depth.md` (13 tasks, mapa aprovado em 2026-09-16), plano de rastreio `.context/plans/adaptive-plan-depth.md` vinculado (5 fases, front matter validado pelo parser do dotcontext), sensor `lint` observado no ledger.
+> **Estado:** PREVC fase R. Revisões de viabilidade e segurança deram REVISE; todos os achados foram incorporados no spec, na ADR-016 e no plano (agora 11 tasks, sem gate nem esboço). Decisão do usuário (10): na v1 o AO paralelo só roda com stories legadas, porque `ao spawn --prompt` (ao 0.9.5) tira quebras de linha e limita a 4096 caracteres. Pendente: revisão curta das correções e nova aprovação do mapa pelo usuário; depois, avanço para E.
 > **Worktree:** `.claude/worktrees/feature+adaptive-plan-depth` · **Branch:** `feature/adaptive-plan-depth`, criada de `origin/main` (`e1552d9`).
 > **Escala:** MEDIUM · **Autonomia:** supervised · **Modo:** Full.
 > **Workflow ativo:** `adaptive-plan-depth`, iniciado por `workflow-init` em 2026-09-15 (estado em `.context/runtime/workflows/prevc.json`, fora do git).
@@ -41,6 +41,7 @@ O DevFlow delega o plano ao `superpowers:writing-plans`, que exige código compl
 | 6 | Rollout | Ligada por padrão, com `planning.depth: full` no `.devflow.yaml` como escape. Entra no CHANGELOG como mudança de comportamento |
 | 7 | Abordagem | **A agora, B depois**: inferir dos artefatos existentes com uma lib de decisão, e a lib já lê um campo opcional de criticidade para quem quiser declarar |
 | 8 | Quem aprova o bloco detalhado na fase E em assisted | O usuário (assisted promete humano em P e R, e o bloco é plano que ninguém leu) |
+| 10 | AO paralelo com planos que têm profundidade | Na v1, só com stories legadas (fase R, achado R1: `ao spawn --prompt` tira quebras de linha e limita a 4096 caracteres). Canal de contrato para workers fica no backlog |
 | 9 | Profundidade no SMALL | Varia por tarefa, com a mesma regra (SMALL é ajuste pouco maior que um bug e não precisa de plano detalhado). Risco aceito: SMALL não tem fase R, então em assisted/autonomous ninguém revisa o nível |
 
 ### Abordagens descartadas

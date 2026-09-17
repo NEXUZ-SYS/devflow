@@ -62,6 +62,7 @@ Cada tarefa declara um nível: **completo** (código final), **contrato** (assin
 - fase E pausa a cada gate para detalhar e aprovar
 - executor escreve o corpo das tarefas em contrato
 - verificador acoplado ao formato `### Task N:` do `writing-plans`
+- projeto com AO roda plano novo em sequência (escape: `planning.depth: full`)
 
 **Riscos aceitos**
 - sinal mal avaliado no SMALL, sem fase R → tema crítico no pedido já sobe o nível
@@ -72,7 +73,7 @@ Cada tarefa declara um nível: **completo** (código final), **contrato** (assin
 - SEMPRE decidir o nível por `scripts/lib/plan-depth.mjs`, nunca em prosa da skill
 - NUNCA inferir sinal ou nível pelo path dos arquivos tocados
 - NUNCA executar nem despachar tarefa em esboço; detalhar antes
-- NUNCA despachar tarefa de gate para worker do AO; o gate roda na sessão principal
+- NUNCA usar o modo paralelo do AO com stories que têm `depth`: `ao spawn --prompt` tira quebras de linha e limita a 4096 caracteres (v1)
 - QUANDO a autonomia for supervised, ENTÃO o usuário aprova o mapa antes do detalhamento
 - QUANDO um bloco for detalhado após gate em supervised ou assisted, ENTÃO o usuário aprova antes de executar
 - QUANDO um gate for reprovado ou um contrato `strict` precisar mudar, ENTÃO escalar ao usuário e voltar à fase P
@@ -85,7 +86,8 @@ Cada tarefa declara um nível: **completo** (código final), **contrato** (assin
 - [ ] Teste: `tests/validation/test-plan-depth-decision.mjs` — precedência e invariantes nas 48 combinações
 - [ ] Teste: `tests/lib/test-plan-depth-check.mjs` — um plano de fixture por código de achado
 - [ ] Teste: `tests/e2e/plan-depth.e2e.test.mjs` — CLIs reais; flag ausente sai com 2
-- [ ] Teste: `tests/orchestrator/orchestrator-waves.test.mjs` — esboço e gate fora de `readyStories`
+- [ ] Teste: `tests/orchestrator/orchestrator-waves.test.mjs` — esboço e gate fora de `readyStories`; `gate` não booleano lança
+- [ ] Gate PREVC E (AO): `orchestrator-dispatch.mjs count-with-depth` > 0 força `sequential`
 - [ ] Gate PREVC P: Step 5.5 exige `plan-depth-check.mjs check --require-map` com saída 0
 - [ ] Gate PREVC R: a revisão de viabilidade roda o verificador; `LEVEL_MISMATCH` vira REVISE
 - [ ] Gate PREVC E: `plan-depth-check.mjs check --end-of-execution` com saída 0

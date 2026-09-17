@@ -3,7 +3,7 @@ type: plan
 name: "Profundidade adaptativa dos planos"
 description: "Cada tarefa do plano PREVC sai em completo, contrato ou esboço, decidido por regra determinística (plan-depth.mjs) e conferido por um verificador de plano (plan-depth-check.mjs)."
 planSlug: adaptive-plan-depth
-summary: "O writing-plans exige código completo em todo passo; num projeto real isso gerou 14,6 mil linhas e revisão inviável. A profundidade passa a variar por tarefa: completo onde errar custa caro (guardrail crítico ou semântica sutil de runtime), contrato no resto e esboço atrás de gate não concluído. A IA julga 4 sinais, a lib decide, o supervised aprova o mapa antes do detalhamento, a fase E executa em blocos delimitados por gate e detalha o bloco seguinte com floor. Escape: planning.depth full. Spec e plano canônicos em docs/superpowers; este arquivo é rastreio. 13 tasks TDD, a 12 em esboço atrás do gate da 8."
+summary: "O writing-plans exige código completo em todo passo; num projeto real isso gerou 14,6 mil linhas e revisão inviável. A profundidade passa a variar por tarefa: completo onde errar custa caro (guardrail crítico ou semântica sutil de runtime), contrato no resto e esboço atrás de gate não concluído. A IA julga 4 sinais, a lib decide, o supervised aprova o mapa antes do detalhamento, a fase E executa em blocos delimitados por gate e detalha o bloco seguinte com floor. Escape: planning.depth full. Spec e plano canônicos em docs/superpowers; este arquivo é rastreio. 11 tasks TDD num bloco só; na v1 o AO paralelo só roda com stories legadas."
 agents:
   - type: "backend-specialist"
     role: "Libs e CLIs de decisão, verificador, config e orquestrador (Tasks 1-8)"
@@ -14,7 +14,7 @@ agents:
   - type: "code-reviewer"
     role: "Fase R e revisão curta do bloco detalhado depois do gate"
   - type: "security-auditor"
-    role: "Prompt do worker fora do shell e falha fechada das ondas (Tasks 6-8, 12)"
+    role: "Falha fechada das stories, leitura segura do plano e trava do AO (Tasks 4, 6 e 10)"
 docs:
   - "architecture.md"
   - "development-workflow.md"
@@ -53,7 +53,7 @@ phases:
     summary: "Revisar o plano, inclusive a escolha de nível de cada tarefa, antes de escrever código."
     deliverables:
       - "veredito do code-reviewer"
-      - "veredito do security-auditor sobre as Tasks 6, 7, 8 e 12"
+      - "veredito do security-auditor"
     steps:
       - order: 1
         description: "Conferir a coerência entre sinais, nível e mapa em cada tarefa, e se algum sinal foi mal avaliado"
@@ -61,20 +61,21 @@ phases:
         deliverables:
           - "achados ou PROCEED"
       - order: 2
-        description: "Revisar o contrato das CLIs que falham fechado e o prompt do worker gravado em arquivo"
+        description: "Revisar os contratos que falham fechado, a leitura segura do plano e a trava do AO"
         assignee: "security-auditor"
         deliverables:
           - "achados ou PROCEED"
   - id: "phase-3"
-    name: "Execução — bloco 1 (Tasks 1 a 8)"
+    name: "Execution"
     prevc: "E"
     required_sensors: ["unit", "e2e", "lint"]
-    summary: "Libs, CLIs e o gate da entrega do prompt ao ao spawn. Termina no gate da Task 8."
+    summary: "11 tasks num bloco só (sem gate nem esboço depois da fase R): libs e CLIs, falha fechada nas stories, skills de fase e verificação final."
     deliverables:
-      - "scripts/lib/plan-depth.mjs e scripts/plan-depth-decision.mjs"
-      - "scripts/lib/plan-depth-check.mjs e scripts/plan-depth-check.mjs"
-      - "readPlanningDepth, readyGates, storiesToDetail, workerPrompt"
-      - "Resultado do gate registrado na Task 8"
+      - "scripts/lib/plan-depth.mjs, scripts/plan-depth-decision.mjs"
+      - "scripts/lib/plan-depth-check.mjs, scripts/plan-depth-check.mjs"
+      - "readPlanningDepth, readyGates, storiesToDetail, countWithDepth"
+      - "skills prevc-planning, prevc-review, prevc-execution, autonomous-loop e demais atualizadas"
+      - "plano canônico passa em check --require-map --autonomy=supervised --end-of-execution"
     steps:
       - order: 1
         description: "Task 1 — lib e CLI de decisão de profundidade"
@@ -82,7 +83,7 @@ phases:
         deliverables:
           - "test-plan-depth-decision e E2E verdes"
       - order: 2
-        description: "Task 2 — parser de plano com cercas CommonMark"
+        description: "Task 2 — parser de plano (CRLF, marcações ancoradas, cercas CommonMark, sem retrocesso)"
         assignee: "backend-specialist"
         deliverables:
           - "parsePlan e extractTask"
@@ -92,7 +93,7 @@ phases:
         deliverables:
           - "22 códigos cobertos por fixture"
       - order: 4
-        description: "Task 4 — CLI check, extract e blocks"
+        description: "Task 4 — CLI check, extract e blocks com leitura segura"
         assignee: "backend-specialist"
         deliverables:
           - "E2E do verificador verde"
@@ -102,61 +103,36 @@ phases:
         deliverables:
           - "readPlanningDepth e read-planning-depth"
       - order: 6
-        description: "Task 6 — ondas do orquestrador com esboço e gate"
+        description: "Task 6 — stories com profundidade: ondas, dispatch e runner"
         assignee: "backend-specialist"
         deliverables:
-          - "ready, ready-gates e to-detail"
+          - "ready, ready-gates, to-detail, count-with-depth; falha fechada"
       - order: 7
-        description: "Task 7 — prompt do worker em arquivo"
-        assignee: "backend-specialist"
-        deliverables:
-          - "worker-prompt --out"
-      - order: 8
-        description: "Task 8 — gate: entrega do prompt ao ao spawn confirmada no docs-mcp"
-        assignee: "backend-specialist"
-        deliverables:
-          - "Resultado do gate no plano canônico"
-  - id: "phase-4"
-    name: "Execução — bloco 2 (Tasks 9 a 13)"
-    prevc: "E"
-    required_sensors: ["unit", "e2e", "lint"]
-    summary: "Detalhar a Task 12 com o resultado do gate e aprová-la; depois skills de fase, CHANGELOG e verificação final."
-    deliverables:
-      - "Task 12 detalhada, verificada e aprovada pelo usuário"
-      - "skills prevc-planning, prevc-review, prevc-execution, autonomous-loop e demais atualizadas"
-      - "plano canônico passa em check --require-map --autonomy=supervised --end-of-execution"
-    steps:
-      - order: 1
-        description: "Depois do gate: detalhar a Task 12 com floor completo, verificador, commit próprio, revisão curta e aprovação"
-        assignee: "documentation-writer"
-        deliverables:
-          - "docs(plan): detalha o bloco pós-Task 8"
-      - order: 2
-        description: "Task 9 — skill prevc-planning, schema de stories e teste de ligação"
+        description: "Task 7 — skill prevc-planning, schema de stories e teste de ligação"
         assignee: "documentation-writer"
         deliverables:
           - "test-plan-depth-skill-wiring verde"
-      - order: 3
-        description: "Task 10 — skills de revisão, fluxo, dispatch e config"
+      - order: 8
+        description: "Task 8 — skills de revisão, fluxo, dispatch e config"
         assignee: "documentation-writer"
         deliverables:
           - "testes existentes das skills verdes"
-      - order: 4
-        description: "Task 11 — skill prevc-execution: blocos, gate e detalhamento"
+      - order: 9
+        description: "Task 9 — skill prevc-execution: blocos, gate e detalhamento"
         assignee: "documentation-writer"
         deliverables:
           - "security-escalation e tdd-enforcement verdes"
-      - order: 5
-        description: "Task 12 — skill autonomous-loop: esboço, gate e polling"
+      - order: 10
+        description: "Task 10 — skill autonomous-loop: seleção por profundidade e trava do AO"
         assignee: "documentation-writer"
         deliverables:
           - "test-autonomous-loop-omp-branch verde"
-      - order: 6
-        description: "Task 13 — CHANGELOG e verificação final"
+      - order: 11
+        description: "Task 11 — CHANGELOG e verificação final"
         assignee: "documentation-writer"
         deliverables:
           - "unit, e2e e lint com exit 0"
-  - id: "phase-5"
+  - id: "phase-4"
     name: "Validation"
     prevc: "V"
     required_sensors: ["unit", "e2e", "lint"]
@@ -181,6 +157,7 @@ generated: "2026-09-16"
 status: filled
 progress: 0
 scaffoldVersion: "2.0.0"
+lastUpdated: "2026-09-16T23:44:15.979Z"
 ---
 
 # Profundidade adaptativa dos planos
@@ -190,7 +167,7 @@ scaffoldVersion: "2.0.0"
 ## Task Snapshot
 
 - **Spec:** `docs/superpowers/specs/2026-09-16-adaptive-plan-depth-design.md`
-- **Plano canônico:** `docs/superpowers/plans/2026-09-16-adaptive-plan-depth.md` (13 tasks; mapa aprovado pelo usuário em 2026-09-16)
+- **Plano canônico:** `docs/superpowers/plans/2026-09-16-adaptive-plan-depth.md` (11 tasks após a fase R; mapa aguardando nova aprovação)
 - **ADR:** `.context/engineering/adrs/016-adaptive-plan-depth-v1.0.0.md`
 - **Handoff:** `.context/workflow/handoff-adaptive-plan-depth.md`
 - **Sucesso:** o próprio plano canônico passa em `plan-depth-check.mjs check --require-map --autonomy=supervised --end-of-execution`, e a regra acerta as duas previsões contra a revisão da fase R do projeto real.
@@ -203,12 +180,9 @@ scaffoldVersion: "2.0.0"
 - Texto de plano nunca vira literal dentro de comando de shell.
 - `requiredSignals: [unit, e2e, lint]`.
 
-## Blocos da execução
+## Revisão da fase R
 
-| Bloco | Tasks | Termina em |
-|---|---|---|
-| 1 | 1 a 8 | gate da Task 8 (entrega do prompt ao `ao spawn`) |
-| 2 | 9 a 13 | fim do plano; antes dele, a Task 12 é detalhada e aprovada |
+REVISE nas revisões de viabilidade e segurança, com todos os achados incorporados em 2026-09-16. Decisão do usuário: na v1 o modo paralelo do AO só roda com stories legadas (`ao spawn --prompt` tira quebras de linha e limita a 4096 caracteres). Saíram o prompt do worker e o gate da entrega; o plano ficou com 11 tasks num bloco só.
 
 ## Fora de escopo
 
@@ -216,3 +190,8 @@ scaffoldVersion: "2.0.0"
 - Política por path no `.devflow.yaml` (abordagem C).
 - Override de profundidade por execução.
 - Divergência DevFlow × dotcontext sobre a fase C.
+- Canal de contrato para workers do AO (ponteiro + hash ou entrega por arquivo).
+
+## Execution History
+
+> Last updated: 2026-09-16T23:44:15.979Z | Progress: 0%
