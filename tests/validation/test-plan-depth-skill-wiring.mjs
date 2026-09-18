@@ -157,6 +157,56 @@ test("sonda válida", () => {
   }
 });
 
+// ─── autonomous-loop Step 2.5: retomada não infere aprovação do git ───────────
+//
+// Árvore limpa NÃO é registro de decisão humana: um commit de outra origem (outro
+// agente, o usuário, um hook) limpa a árvore e a aprovação seria pulada em
+// silêncio. A retomada volta sempre para a aprovação; `git status --porcelain`
+// sobrou só no item 6, para o que ele de fato sabe dizer (se há algo a commitar).
+
+const LOOP_SKILL = "skills/autonomous-loop/SKILL.md";
+
+function sectionOf(markdown, heading) {
+  const lines = markdown.split("\n");
+  const start = lines.findIndex((l) => l.trim() === heading);
+  assert.notEqual(start, -1, `seção não encontrada: ${heading}`);
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^### /.test(l));
+  return (end === -1 ? rest : rest.slice(0, end)).join("\n");
+}
+
+test("Step 2.5 não deriva aprovação do estado do git", () => {
+  const step = sectionOf(read(LOOP_SKILL), "### Step 2.5: Detalhar story em esboço");
+  assert.match(
+    step,
+    /Nunca derive a aprovação do estado do git/,
+    "Step 2.5 precisa dizer explicitamente que aprovação não se lê da árvore",
+  );
+  assert.doesNotMatch(
+    step,
+    /Saída vazia:.*(aprovação|aprovado)/i,
+    "a bifurcação que inferia aprovação de árvore limpa não pode voltar",
+  );
+  assert.doesNotMatch(
+    step,
+    /sem pedir aprovação/i,
+    "nenhum caminho do Step 2.5 pode pular a aprovação",
+  );
+});
+
+test("Step 2.5 usa git status só para decidir se há o que commitar (item 6)", () => {
+  const step = sectionOf(read(LOOP_SKILL), "### Step 2.5: Detalhar story em esboço");
+  const itens = step.split(/^\d+\. /m);
+  const comGitStatus = itens.filter((i) => i.includes("git status --porcelain"));
+  assert.equal(
+    comGitStatus.length,
+    1,
+    `git status --porcelain deve aparecer em exatamente um item do Step 2.5 (achado em ${comGitStatus.length})`,
+  );
+  assert.match(comGitStatus[0], /commite só o plano|sem commitar de novo/);
+  assert.match(comGitStatus[0], /docs\(plan\): detalha o bloco pós-/);
+});
+
 test("cada chamada existe e aceita o subcomando", () => {
   for (const [script, sub] of uniquePairs(CALLS)) {
     const probe = PROBES[`${script} ${sub}`];

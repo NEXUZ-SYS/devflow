@@ -148,20 +148,12 @@ Uma story em esboço não é executada: ela é detalhada, como em "Depois do gat
    node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-check.mjs" extract "<caminho do plano>" "<Task id>"
    ```
 
-3. Se a tarefa já não está em esboço no plano, o detalhamento foi interrompido. Descubra onde:
-
-   ```bash
-   PLANO="<caminho do plano canônico, de plan_task>"
-   git status --porcelain -- "$PLANO"
-   ```
-
-   - Saída não vazia: o commit do item 6 ainda não saiu, então a aprovação também não. Vá ao item 5.
-   - Saída vazia: o plano já está commitado e, como a aprovação vem antes do commit, ela já aconteceu. Vá direto ao item 7 (atualizar a story), sem pedir aprovação nem commitar de novo.
+3. Se a tarefa já não está em esboço no plano, o detalhamento foi interrompido depois da reescrita. Vá ao item 5 (aprovação). Nunca derive a aprovação do estado do git: aprovação é decisão humana e não se lê da árvore — um commit de outra origem (outro agente, o usuário, um hook) deixaria a árvore limpa e a aprovação seria pulada em silêncio. O pior caso desta regra é pagar uma reaprovação depois de uma interrupção.
 4. Siga os passos 3 a 5 de "Depois do gate" da `devflow:prevc-execution`: reavalie os três sinais, chame `decide` com `--blocked-by-gate=false` e `--floor=<target_depth da story>`, reescreva a tarefa e a linha do mapa, rode `check` até sair com 0 e faça a revisão curta. Ainda não faça commit.
 5. **Aprovação:**
    - `assisted` → pare e mostre as tarefas detalhadas ao usuário, no formato do relatório do Step 5 com `Reason: detalhamento pós-gate aguardando aprovação`. "continue" aprova; qualquer outra resposta é orientação para refazer o detalhamento.
    - `autonomous` → a revisão curta decide. BLOCK → Step 5.
-6. Aprovado: faça o commit só do plano, `docs(plan): detalha o bloco pós-<gate>`.
+6. Aprovado: se `git status --porcelain -- "$PLANO"` tiver saída, commite só o plano com `docs(plan): detalha o bloco pós-<gate>`; se estiver vazia, o commit já saiu numa tentativa anterior — siga para o item 7 sem commitar de novo. `$PLANO` é o caminho do plano canônico, de `plan_task`. O git responde aqui só o que ele sabe de fato: se há algo a commitar.
 7. **Atualize a story** em `stories.yaml`: `depth` recebe o nível devolvido, `target_depth` sai, e `description` e `acceptance` são reescritos a partir da tarefa detalhada. Sem isso, `to-detail` devolve a mesma story para sempre.
 8. Volte ao Step 2.
 

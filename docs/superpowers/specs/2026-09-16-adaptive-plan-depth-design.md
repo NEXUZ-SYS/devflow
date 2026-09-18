@@ -633,9 +633,12 @@ A cada iteração, nesta ordem:
    assisted e do agente em autonomous (BLOCK escala). O caminho de `plan_task` só aceita letras,
    dígitos, `.`, `_`, `/` e `-`, porque vai entre aspas duplas num comando; o id, só `Task <id>`.
    Numa story `strict`, mudar assinatura durante a execução escala. O detalhamento é
-   retomável: como a aprovação vem antes do commit, uma retomada olha o estado do plano no git —
-   mudança não commitada significa que a aprovação ainda não houve (volta para a aprovação), e
-   árvore limpa significa que o plano já foi aprovado e commitado (vai direto atualizar a story);
+   retomável, e a retomada NUNCA deriva aprovação do git: aprovação é decisão humana e o estado
+   do working tree não a registra — um commit de outra origem (outro agente, o usuário, um hook)
+   limparia a árvore e a aprovação seria pulada em silêncio. A retomada volta sempre para a
+   aprovação; no máximo se paga uma reaprovação. A idempotência mora no commit, onde
+   `git status --porcelain -- "<plano>"` responde só o que o git sabe de fato — se há algo a
+   commitar: saída vazia significa que o commit já saiu numa tentativa anterior;
 2. `ready-gates` → executar a story de gate, registrar o resultado; gate reprovado escala;
 3. `ready` → executar a próxima story.
 
