@@ -1,10 +1,10 @@
 # Handoff — profundidade adaptativa dos planos (feature/adaptive-plan-depth)
 
-> **Estado:** PREVC fase R. Revisões de viabilidade e segurança deram REVISE; todos os achados foram incorporados no spec, na ADR-016 e no plano (agora 11 tasks, sem gate nem esboço). Decisão do usuário (10): na v1 o AO paralelo só roda com stories legadas, porque `ao spawn --prompt` (ao 0.9.5) tira quebras de linha e limita a 4096 caracteres. Pendente: revisão curta das correções e nova aprovação do mapa pelo usuário; depois, avanço para E.
+> **Estado:** PREVC fase E **concluída** (11/11 tasks commitadas) e Task 11 (CHANGELOG e verificação final) feita: entrada em `CHANGELOG.md` `## [Unreleased]`, este handoff atualizado, e os cinco casos de verificação do brief da Task 11 confirmados (unit 2359/0 falhas, e2e exit 0, lint exit 0, `plan-depth-check.mjs check --require-map --autonomy=supervised --end-of-execution` exit 0 sem achados, `adr-audit.mjs 016-... --enforce-gate` PASSED). **Próximo passo: fase V** (`devflow:prevc-flow` → `prevc-validation`) — inclui a validação com evidência real no projeto real (fora deste worktree; ver "Pendências fora deste worktree").
 > **Worktree:** `.claude/worktrees/feature+adaptive-plan-depth` · **Branch:** `feature/adaptive-plan-depth`, criada de `origin/main` (`e1552d9`).
 > **Escala:** MEDIUM · **Autonomia:** supervised · **Modo:** Full.
 > **Workflow ativo:** `adaptive-plan-depth`, iniciado por `workflow-init` em 2026-09-15 (estado em `.context/runtime/workflows/prevc.json`, fora do git).
-> **Data:** 2026-09-16 (atualizado na sessão 3).
+> **Data:** 2026-09-18 (atualizado ao fechar a Task 11 — fim da fase E).
 
 ## Como retomar nesta janela
 
@@ -15,7 +15,7 @@
    /devflow retome o handoff .context/workflow/handoff-adaptive-plan-depth.md
    ```
 
-3. A sessão deve continuar no Step 2 do `devflow:prevc-planning`, na fase R (`devflow:prevc-review`): o plano canônico (11 tasks, bloco único) já incorporou a revisão e a revisão curta; falta a aprovação do mapa pelo usuário e o avanço para E. O spec é a fonte de verdade do design; as seções abaixo são o histórico do brainstorming e o spec prevalece onde divergir (as revisões mudaram, por exemplo: execução em blocos por modo, AO paralelo só com stories legadas, CLIs novos pela regra SI-1, `--require-map`, leitura segura do plano).
+3. A sessão deve continuar na fase V (`devflow:prevc-validation`, via `devflow:prevc-flow`): as 11 tasks da fase E estão commitadas, o CHANGELOG tem a entrada `### Changed — Profundidade adaptativa dos planos (ADR-016)` e o gate `plan-depth-check.mjs check --end-of-execution` passa sem achados. A ADR-016 segue `status: Proposto` (aprovação é humana, depois de revisão — `adr-builder` Hard Rule #5); `adr-audit.mjs --enforce-gate` já dá PASSED nela. O spec é a fonte de verdade do design; as seções abaixo são o histórico do brainstorming (fases P/R) e ficam como registro — o spec e o código já implementado prevalecem onde divergirem.
 
 **Modo Full, resolvido na sessão 2:** o handoff original nasceu Lite porque o dotcontext MCP estava preso ao projeto real. Numa sessão iniciada neste worktree o MCP aponta para o DevFlow; `workflow-status` confirmou que não havia workflow aqui (o `feature/traceability-progress-integration` do checkout principal vive no `.context/runtime/` dele, que é gitignored e não é compartilhado entre worktrees) e o `workflow-init` rodou.
 
