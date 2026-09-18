@@ -155,9 +155,9 @@ phases:
           - "relatório de validação"
 generated: "2026-09-16"
 status: filled
-progress: 17
+progress: 22
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-18T12:02:20.513Z"
+lastUpdated: "2026-09-18T12:20:15.863Z"
 ---
 
 # Profundidade adaptativa dos planos
@@ -194,11 +194,11 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 
 ## Execution History
 
-> Last updated: 2026-09-18T12:02:20.513Z | Progress: 17%
+> Last updated: 2026-09-18T12:20:15.863Z | Progress: 22%
 
 ### phase-3 [DONE]
 - Started: 2026-09-17T00:46:15.212Z
-- Completed: 2026-09-18T12:02:20.431Z
+- Completed: 2026-09-18T12:20:15.863Z
 
 - [x] Step 1: Task 1 — lib e CLI de decisão de profundidade *(2026-09-17T00:55:34.641Z)*
   - Output: scripts/lib/plan-depth.mjs, scripts/plan-depth-decision.mjs, tests/validation/test-plan-depth-decision.mjs, tests/e2e/plan-depth.e2e.test.mjs (commit 21f19d9)
@@ -209,3 +209,6 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 - [x] Step 3: Task 3 — regras do verificador e planBlocks *(2026-09-18T12:02:20.431Z)*
   - Output: FINDING_CODES (23), checkPlan e planBlocks em scripts/lib/plan-depth-check.mjs; 23 fixtures em tests/fixtures/plan-depth/ (commit babd18e)
   - Notes: TDD por grupo de regra; 39 casos no arquivo; run-unit 2315/2315, e2e e lint exit 0. Revisão: spec ✅, qualidade aprovada; revisor simulou 13 fixtures contra as regras e todas bateram com o conjunto declarado; decideLevel/signalsFromCodes reusados (sem reimplementar a regra); ordenação por FINDING_CODES é sort explícito. Menores adiados: módulo com 770 linhas (parser + checker), MAP_MISMATCH (a)/(b) sem fixture isolada, byId colapsa ids duplicados, mensagens são prosa livre (consumidores devem casar por code).
+- [x] Step 4: Task 4 — CLI check, extract e blocks com leitura segura *(2026-09-18T12:20:15.863Z)*
+  - Output: scripts/plan-depth-check.mjs (check/extract/blocks com leitura segura) e casos E2E em tests/e2e/plan-depth.e2e.test.mjs (commit c5c2932)
+  - Notes: 14 casos do brief em subprocesso; run-unit 2315, run-e2e e run-lint exit 0. Revisão: spec ✅, qualidade aprovada. Riscos conferidos pelo revisor: contenção por path.relative (recusa diretório irmão), symlink resolvido antes da comparação, FIFO recusado por fstat com O_NONBLOCK (testado ao vivo), descritor fechado em todo caminho, TypeError da lib vira saída 2. Menores adiados: Buffer.alloc de 1 MiB por chamada; dois estilos de erro (fail direto × CliError).
