@@ -155,9 +155,9 @@ phases:
           - "relatório de validação"
 generated: "2026-09-16"
 status: filled
-progress: 11
+progress: 17
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-18T11:38:13.699Z"
+lastUpdated: "2026-09-18T12:02:20.431Z"
 ---
 
 # Profundidade adaptativa dos planos
@@ -194,11 +194,11 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 
 ## Execution History
 
-> Last updated: 2026-09-18T11:38:13.699Z | Progress: 11%
+> Last updated: 2026-09-18T12:02:20.431Z | Progress: 17%
 
 ### phase-3 [DONE]
 - Started: 2026-09-17T00:46:15.212Z
-- Completed: 2026-09-18T11:38:13.527Z
+- Completed: 2026-09-18T12:02:20.431Z
 
 - [x] Step 1: Task 1 — lib e CLI de decisão de profundidade *(2026-09-17T00:55:34.641Z)*
   - Output: scripts/lib/plan-depth.mjs, scripts/plan-depth-decision.mjs, tests/validation/test-plan-depth-decision.mjs, tests/e2e/plan-depth.e2e.test.mjs (commit 21f19d9)
@@ -206,3 +206,6 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 - [x] Step 2: Task 2 — parser de plano (CRLF, marcações ancoradas, cercas CommonMark, sem retrocesso) *(2026-09-18T11:38:13.527Z)*
   - Output: scripts/lib/plan-depth-check.mjs (parsePlan, extractTask), tests/lib/test-plan-depth-check.mjs, tests/fixtures/plan-depth/{valid-adaptive,legacy,nested-fence}.md (commit 3e89deb)
   - Notes: 21 casos do brief, TDD RED→GREEN; run-unit 2297/2297, run-e2e e run-lint exit 0. Revisão: spec ✅, qualidade aprovada; fixtures conferidas linha a linha (consumidas pela Task 3); levelText preserva (strict); parser linear (sem regex com retrocesso). Sessão caiu no meio; implementador retomado por SendMessage para fechar runners, commit e relatório. Menores adiados: dupla normalização em extractTask, aritmética duplicada na cerca sem fechamento, falta assert direto de levelText e de testCases populado.
+- [x] Step 3: Task 3 — regras do verificador e planBlocks *(2026-09-18T12:02:20.431Z)*
+  - Output: FINDING_CODES (23), checkPlan e planBlocks em scripts/lib/plan-depth-check.mjs; 23 fixtures em tests/fixtures/plan-depth/ (commit babd18e)
+  - Notes: TDD por grupo de regra; 39 casos no arquivo; run-unit 2315/2315, e2e e lint exit 0. Revisão: spec ✅, qualidade aprovada; revisor simulou 13 fixtures contra as regras e todas bateram com o conjunto declarado; decideLevel/signalsFromCodes reusados (sem reimplementar a regra); ordenação por FINDING_CODES é sort explícito. Menores adiados: módulo com 770 linhas (parser + checker), MAP_MISMATCH (a)/(b) sem fixture isolada, byId colapsa ids duplicados, mensagens são prosa livre (consumidores devem casar por code).
