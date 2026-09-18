@@ -5,6 +5,8 @@
 // Zero deps — Node stdlib only. Sem regex com dois quantificadores ilimitados:
 // cercas, linha de profundidade e linhas do mapa são varridas por caractere/split.
 
+import { decideLevel, signalsFromCodes } from './plan-depth.mjs';
+
 const DEPTH_PREFIX = '**Profundidade:** ';
 const GATE_PREFIX = '**Gate:** ';
 const UNLOCK_PREFIX = '**Destrava com:** ';
@@ -430,4 +432,339 @@ export function extractTask(markdown, taskId) {
   const found = tasks.find((t) => t.id === taskId);
   if (!found) return null;
   return lines.slice(found.startLine - 1, found.endLine).join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// Verificador (checkPlan) e cálculo de blocos (planBlocks) — tabela "Regras" da
+// spec (seção 4). Julgamento vem de decideLevel/signalsFromCodes (Task 1, lib
+// plan-depth.mjs); aqui só a checagem estrutural/consistência do markdown.
+// ---------------------------------------------------------------------------
+
+// FINDING_CODES — os 23 códigos de achado, na ordem exata da tabela "Regras" da
+// spec. Essa é também a ordem primária usada para ordenar `findings`.
+export const FINDING_CODES = [
+  'MAP_REQUIRED',
+  'TASK_HEADING_LEVEL',
+  'TASK_DUPLICATE_ID',
+  'MAP_PARTIAL',
+  'MAP_MISSING',
+  'MAP_MISMATCH',
+  'MAP_NO_CONTEXT',
+  'MAP_NO_APPROVAL',
+  'MAP_NOT_APPROVED',
+  'DEPTH_LINE_MALFORMED',
+  'SIGNAL_UNKNOWN',
+  'LEVEL_MISMATCH',
+  'CONTRACT_BLOCK_TOO_LONG',
+  'CONTRACT_BLOCK_UNLABELED',
+  'CONTRACT_STRICT_NO_EXAMPLE',
+  'CONTRACT_NO_TEST_CASES',
+  'SKETCH_NO_GATE_REF',
+  'SKETCH_GATE_NOT_FOUND',
+  'SKETCH_REF_NOT_GATE',
+  'SKETCH_GATE_AFTER',
+  'SKETCH_HAS_BODY',
+  'DEPTH_FULL_VIOLATION',
+  'SKETCH_AT_END_OF_EXECUTION',
+];
+
+const VALID_DEPTH_OPTIONS = ['adaptive', 'full'];
+const VALID_AUTONOMY_OPTIONS = ['supervised', 'assisted', 'autonomous'];
+const SHELL_FENCE_LANGS = ['bash', 'sh', 'shell', 'zsh', 'console'];
+const REFERENCE_MARKER = 'referência — não é a implementação';
+const APPROVAL_RE = /^usuário em \d{4}-\d{2}-\d{2}$/;
+
+// hasLabelMarker — a cerca traz o comentário de referência (o "rótulo" exigido de
+// um exemplo de contrato strict, independente da linguagem da cerca).
+function hasLabelMarker(fence) {
+  return fence.firstContentLine.includes(REFERENCE_MARKER);
+}
+
+// isUnlabeledFence — CONTRACT_BLOCK_UNLABELED: cercas em linguagem de shell ficam
+// isentas (podem ser só o comando a rodar); as demais precisam do rótulo.
+function isUnlabeledFence(fence) {
+  return !SHELL_FENCE_LANGS.includes(fence.lang) && !hasLabelMarker(fence);
+}
+
+// sameSignalSet — compara duas listas de sinais como conjunto (ordem não importa;
+// cardinalidade importa). Usado por MAP_MISMATCH.
+function sameSignalSet(a, b) {
+  if (a.length !== b.length) return false;
+  const sortedA = [...a].sort();
+  const sortedB = [...b].sort();
+  return sortedA.every((value, i) => value === sortedB[i]);
+}
+
+// resolveTaskDepth — nível/piso/strict "oficiais" de uma tarefa para as demais
+// regras: sempre o DECLARADO na linha de profundidade (nunca o recomputado por
+// decideLevel — o recomputo só alimenta LEVEL_MISMATCH, spec seção 4). Em plano
+// legado força 'completo'/'completo'/false; tarefa sem linha de profundidade
+// válida (ausente ou malformada) em plano não legado fica com level null.
+function resolveTaskDepth(task, legacy) {
+  if (legacy) return { level: 'completo', targetLevel: 'completo', strict: false };
+  if (task.depth) {
+    return { level: task.depth.level, targetLevel: task.depth.targetLevel, strict: task.depth.strict };
+  }
+  return { level: null, targetLevel: null, strict: false };
+}
+
+// checkPlan — roda as regras da spec sobre o plano já parseado (parsePlan) e
+// devolve os achados ordenados por FINDING_CODES e, dentro do mesmo código, pela
+// ordem das tarefas no plano.
+export function checkPlan(markdown, options = {}) {
+  const { depth = 'adaptive', requireMap = false, autonomy, endOfExecution = false } = options;
+
+  if (!VALID_DEPTH_OPTIONS.includes(depth)) {
+    throw new TypeError(`depth inválido: ${depth}`);
+  }
+  if (autonomy !== undefined && !VALID_AUTONOMY_OPTIONS.includes(autonomy)) {
+    throw new TypeError(`autonomy inválida: ${autonomy}`);
+  }
+
+  const { map, tasks, headingIssues } = parsePlan(markdown);
+  const legacy = tasks.every((t) => t.depthRaw === null) && map === null;
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+
+  function sortIndexFor(task) {
+    if (task === null) return -1;
+    const t = byId.get(task);
+    return t ? t.index : Number.POSITIVE_INFINITY;
+  }
+
+  const raw = [];
+  function add(code, task, message) {
+    raw.push({ code, task, message, sortIndex: sortIndexFor(task) });
+  }
+
+  const mapOrRequired = Boolean(map) || requireMap;
+
+  // MAP_REQUIRED
+  if (requireMap && legacy) {
+    add('MAP_REQUIRED', null, 'o mapa de profundidade é obrigatório e o plano é legado (sem mapa e sem linhas de profundidade)');
+  }
+
+  // TASK_HEADING_LEVEL
+  if (mapOrRequired) {
+    for (const issue of headingIssues) {
+      add('TASK_HEADING_LEVEL', null, `cabeçalho de tarefa em nível inesperado (linha ${issue.line}): ${issue.text}`);
+    }
+  }
+
+  // TASK_DUPLICATE_ID
+  if (mapOrRequired) {
+    const counts = new Map();
+    for (const t of tasks) counts.set(t.id, (counts.get(t.id) || 0) + 1);
+    for (const [id, count] of counts) {
+      if (count >= 2) add('TASK_DUPLICATE_ID', id, `${id} aparece ${count} vezes no plano`);
+    }
+  }
+
+  // MAP_PARTIAL
+  if (!legacy) {
+    for (const t of tasks) {
+      if (t.depthRaw === null) add('MAP_PARTIAL', t.id, `${t.id} não tem linha de profundidade`);
+    }
+  }
+
+  // MAP_MISSING
+  if (map === null && tasks.some((t) => t.depthRaw !== null)) {
+    add('MAP_MISSING', null, 'há tarefas com linha de profundidade mas o plano não tem "## Mapa de profundidade"');
+  }
+
+  // MAP_MISMATCH
+  if (map) {
+    const rowById = new Map(map.rows.map((r) => [r.task, r]));
+    for (const row of map.rows) {
+      if (!byId.has(row.task)) {
+        add('MAP_MISMATCH', row.task, `linha do mapa de ${row.task} não corresponde a nenhuma tarefa do plano`);
+      }
+    }
+    for (const t of tasks) {
+      if (t.depthRaw === null) continue; // tarefa sem depthRaw não entra em MAP_MISMATCH
+      const row = rowById.get(t.id);
+      if (!row) {
+        add('MAP_MISMATCH', t.id, `${t.id} tem linha de profundidade mas não tem linha no mapa`);
+        continue;
+      }
+      const differs = t.depth === null || t.depth.levelText !== row.levelText || !sameSignalSet(t.depth.signals, row.signals);
+      if (differs) {
+        add('MAP_MISMATCH', t.id, `${t.id} difere entre a linha de profundidade e a linha do mapa`);
+      }
+    }
+  }
+
+  // MAP_NO_CONTEXT
+  if (map && map.contextLine === null) {
+    add('MAP_NO_CONTEXT', null, 'o mapa não tem "**Contexto da decisão:**"');
+  }
+
+  // MAP_NO_APPROVAL
+  if (map && map.approvalLine === null) {
+    add('MAP_NO_APPROVAL', null, 'o mapa não tem "**Aprovação do mapa:**"');
+  }
+
+  // MAP_NOT_APPROVED
+  if (autonomy === 'supervised' && map && map.approvalLine !== null && !APPROVAL_RE.test(map.approvalLine)) {
+    add('MAP_NOT_APPROVED', null, `aprovação do mapa fora do formato "usuário em AAAA-MM-DD": ${map.approvalLine}`);
+  }
+
+  const signalUnknownIds = new Set();
+
+  // DEPTH_LINE_MALFORMED
+  for (const t of tasks) {
+    if (t.depthRaw !== null && t.depth === null) {
+      add('DEPTH_LINE_MALFORMED', t.id, `linha de profundidade malformada em ${t.id}: ${t.depthRaw}`);
+    }
+  }
+
+  // SIGNAL_UNKNOWN
+  for (const t of tasks) {
+    if (t.depth === null) continue;
+    const { unknown } = signalsFromCodes(t.depth.signals);
+    if (unknown.length > 0) {
+      signalUnknownIds.add(t.id);
+      add('SIGNAL_UNKNOWN', t.id, `${t.id} tem sinal fora do vocabulário: ${unknown.join(', ')}`);
+    }
+  }
+
+  // LEVEL_MISMATCH — só quando a tarefa não tem SIGNAL_UNKNOWN.
+  for (const t of tasks) {
+    if (t.depth === null || signalUnknownIds.has(t.id)) continue;
+    const { signals } = signalsFromCodes(t.depth.signals);
+    const computed = decideLevel(signals);
+    if (computed.level !== t.depth.level || computed.targetLevel !== t.depth.targetLevel || computed.strict !== t.depth.strict) {
+      const strictText = computed.strict ? ', strict' : '';
+      add(
+        'LEVEL_MISMATCH',
+        t.id,
+        `${t.id} declara "${t.depth.levelText}" mas a regra calcula ${computed.level} (piso ${computed.targetLevel}${strictText})`,
+      );
+    }
+  }
+
+  // nível "oficial" de cada tarefa para as regras de contrato/esboço/full/fim
+  const resolved = new Map(tasks.map((t) => [t.id, resolveTaskDepth(t, legacy)]));
+
+  // CONTRACT_BLOCK_TOO_LONG / CONTRACT_BLOCK_UNLABELED / CONTRACT_STRICT_NO_EXAMPLE / CONTRACT_NO_TEST_CASES
+  for (const t of tasks) {
+    const r = resolved.get(t.id);
+    if (r.level !== 'contrato') continue;
+
+    for (const fence of t.fences) {
+      if (fence.contentLines > 10) {
+        add('CONTRACT_BLOCK_TOO_LONG', t.id, `bloco de código de ${t.id} tem ${fence.contentLines} linhas (máximo 10)`);
+      }
+      if (isUnlabeledFence(fence)) {
+        add('CONTRACT_BLOCK_UNLABELED', t.id, `bloco de código sem rótulo em ${t.id} (lang: ${fence.lang || '—'})`);
+      }
+    }
+
+    if (r.strict && !t.fences.some(hasLabelMarker)) {
+      add('CONTRACT_STRICT_NO_EXAMPLE', t.id, `${t.id} é contrato strict mas não tem bloco de exemplo rotulado`);
+    }
+
+    if (t.testCases.length === 0) {
+      add('CONTRACT_NO_TEST_CASES', t.id, `${t.id} é contrato mas não tem "**Casos de teste:**"`);
+    }
+  }
+
+  // SKETCH_NO_GATE_REF / SKETCH_GATE_NOT_FOUND / SKETCH_REF_NOT_GATE / SKETCH_GATE_AFTER / SKETCH_HAS_BODY
+  for (const t of tasks) {
+    const r = resolved.get(t.id);
+    if (r.level !== 'esboço') continue;
+
+    if (t.unlockedBy.length === 0) {
+      add('SKETCH_NO_GATE_REF', t.id, `${t.id} está em esboço mas não tem "**Destrava com:**"`);
+    } else {
+      if (t.unlockedBy.some((refId) => !byId.has(refId))) {
+        add('SKETCH_GATE_NOT_FOUND', t.id, `${t.id} referencia uma tarefa de gate que não existe`);
+      }
+      if (t.unlockedBy.some((refId) => byId.has(refId) && byId.get(refId).gate === null)) {
+        add('SKETCH_REF_NOT_GATE', t.id, `${t.id} referencia uma tarefa sem "**Gate:**"`);
+      }
+      if (
+        t.unlockedBy.some((refId) => {
+          const ref = byId.get(refId);
+          return ref && ref.gate !== null && ref.index > t.index;
+        })
+      ) {
+        add('SKETCH_GATE_AFTER', t.id, `${t.id} referencia um gate que vem depois dela no plano`);
+      }
+    }
+
+    if (t.checkboxSteps > 0 || t.fences.length > 0) {
+      add('SKETCH_HAS_BODY', t.id, `${t.id} está em esboço mas já tem passos ou blocos de código`);
+    }
+  }
+
+  // DEPTH_FULL_VIOLATION
+  if (depth === 'full' && !legacy) {
+    for (const t of tasks) {
+      const r = resolved.get(t.id);
+      if (r.level !== 'completo') {
+        add('DEPTH_FULL_VIOLATION', t.id, `${t.id} não está completo sob depth=full (nível: ${r.level ?? 'inválido'})`);
+      }
+    }
+  }
+
+  // SKETCH_AT_END_OF_EXECUTION
+  if (endOfExecution) {
+    for (const t of tasks) {
+      const r = resolved.get(t.id);
+      if (r.level === 'esboço') {
+        add('SKETCH_AT_END_OF_EXECUTION', t.id, `${t.id} continua em esboço no fim da execução`);
+      }
+    }
+  }
+
+  raw.sort((a, b) => {
+    const byCode = FINDING_CODES.indexOf(a.code) - FINDING_CODES.indexOf(b.code);
+    if (byCode !== 0) return byCode;
+    return a.sortIndex - b.sortIndex;
+  });
+
+  const findings = raw.map(({ code, task, message }) => ({ code, task, message }));
+
+  const outTasks = tasks.map((t) => {
+    const r = resolved.get(t.id);
+    return {
+      task: t.id,
+      level: r.level,
+      targetLevel: r.targetLevel,
+      strict: r.strict,
+      gate: t.gate !== null,
+      unlockedBy: t.unlockedBy,
+    };
+  });
+
+  return { legacy, tasks: outTasks, findings };
+}
+
+// planBlocks — divide as tarefas (em ordem) em blocos: um bloco fecha depois de uma
+// tarefa com "**Gate:**" quando alguma tarefa em esboço (level 'esboço' — linha de
+// profundidade malformada não conta como esboço) a cita em "**Destrava com:**", em
+// qualquer posição do plano. Não valida nada disso (é papel de checkPlan), só corta.
+export function planBlocks(markdown) {
+  const { tasks } = parsePlan(markdown);
+
+  const referencedGates = new Set();
+  for (const t of tasks) {
+    if (t.depth && t.depth.level === 'esboço') {
+      for (const refId of t.unlockedBy) referencedGates.add(refId);
+    }
+  }
+
+  const blocks = [];
+  let current = [];
+  for (const t of tasks) {
+    current.push(t.id);
+    if (t.gate !== null && referencedGates.has(t.id)) {
+      blocks.push({ tasks: current, gate: t.id });
+      current = [];
+    }
+  }
+  if (current.length > 0) {
+    blocks.push({ tasks: current, gate: null });
+  }
+  return blocks;
 }
