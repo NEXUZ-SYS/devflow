@@ -326,13 +326,13 @@ Invoque `superpowers:writing-plans` para escrever cada tarefa até o nível apro
 **Só com `planning.depth: adaptive`** (Step 4b). Com `full`, o header não traz `## Mapa de profundidade`.
 
 ### Agent Annotations Per Task
-For each task group, note which agent role is best suited. The agent annotation now sits under a `### Task N:` heading (not `## Task Group:`), right after the depth line written in Step 4b:
+For each task group, note which agent role is best suited. The agent annotation now sits under a `### Task N:` heading (not `## Task Group:`), with the depth line from Step 4b right below `**Agent:**` (grammar: "logo abaixo de `**Agent:**`"):
 ```markdown
 ### Task 3: API Layer — create endpoint
 
 **Agent:** backend-specialist
-**Handoff from:** architect (after design review)
 **Profundidade:** contrato · sinais: — · motivo: endpoint novo sem sinal crítico
+**Handoff from:** architect (after design review)
 **Gate:** contrato do endpoint aprovado
 **Destrava com:** Task 1
 
@@ -451,13 +451,17 @@ If any task group violates test-first ordering, fix the plan before advancing.
 
 ### Rodar o verificador de profundidade
 
-Depois da checagem de test-first, rode o verificador mecânico sobre o plano escrito no Step 4c:
+Depois da checagem de test-first, rode o verificador mecânico sobre o plano escrito no Step 4c. O bloco abaixo é autossuficiente — define `PLANO`, `DEPTH` e `AUTONOMY` antes de chamar o verificador, sem depender de estado de shell de um passo anterior:
 
 ```bash
-node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-check.mjs" check "$PLANO" --depth="$DEPTH" --require-map --autonomy="$AUTONOMY"
+PLANO="<caminho do arquivo do plano escrito no Step 4>"
+DEPTH=$(node "${CLAUDE_PLUGIN_ROOT}/scripts/lib/devflow-config.mjs" read-planning-depth .context/.devflow.yaml)
+AUTONOMY="<supervised|assisted|autonomous — a autonomia deste workflow>"
+REQUIRE_MAP="--require-map"; [ "$DEPTH" = "full" ] && REQUIRE_MAP=""
+node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-check.mjs" check "$PLANO" --depth="$DEPTH" $REQUIRE_MAP --autonomy="$AUTONOMY"
 ```
 
-com `$PLANO` (o arquivo do plano), `$DEPTH` (o valor lido no início do Step 4) e `$AUTONOMY` (a autonomia do workflow) definidos no mesmo comando. Omita `--require-map` quando `$DEPTH` é `full` — plano `full` não tem mapa nem linhas de profundidade. O Step 5.5 só passa com o verificador saindo em **0**:
+`--require-map` sai do comando quando `DEPTH=full` — plano `full` não tem mapa nem linhas de profundidade. O Step 5.5 só passa com o verificador saindo em **0**:
 - Saída 0: sem achados, siga para o Step 4.5.
 - Saída 1: achados (`findings`) em JSON no stdout — corrija o plano (ou o mapa) e rode de novo.
 - Saída 2: uso errado ou arquivo de plano recusado.
