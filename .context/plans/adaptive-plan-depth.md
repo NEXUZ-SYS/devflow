@@ -155,9 +155,9 @@ phases:
           - "relatório de validação"
 generated: "2026-09-16"
 status: filled
-progress: 33
+progress: 39
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-18T12:54:56.319Z"
+lastUpdated: "2026-09-18T13:24:04.917Z"
 ---
 
 # Profundidade adaptativa dos planos
@@ -194,11 +194,11 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 
 ## Execution History
 
-> Last updated: 2026-09-18T12:54:56.319Z | Progress: 33%
+> Last updated: 2026-09-18T13:24:04.917Z | Progress: 39%
 
 ### phase-3 [DONE]
 - Started: 2026-09-17T00:46:15.212Z
-- Completed: 2026-09-18T12:54:56.238Z
+- Completed: 2026-09-18T13:24:04.917Z
 
 - [x] Step 1: Task 1 — lib e CLI de decisão de profundidade *(2026-09-17T00:55:34.641Z)*
   - Output: scripts/lib/plan-depth.mjs, scripts/plan-depth-decision.mjs, tests/validation/test-plan-depth-decision.mjs, tests/e2e/plan-depth.e2e.test.mjs (commit 21f19d9)
@@ -218,3 +218,6 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 - [x] Step 6: Task 6 — stories com profundidade: ondas, dispatch e runner *(2026-09-18T12:54:56.238Z)*
   - Output: readyStories sem esboço/gate, readyGates, storiesToDetail e validateStoriesDepth em orchestrator-waves.mjs; countWithDepth e CLIs ready/ready-gates/to-detail/count-with-depth em orchestrator-dispatch.mjs; getNextStory ignora esboço em runner-lib.mjs (commit 78cbbbf)
   - Notes: 90 casos focados; run-unit 2352, e2e e lint exit 0. Revisão: spec ✅, qualidade aprovada; revisor verificou ao vivo gate:'true', gate:1, depth null/''/'Esboço' e esboço em NFD (todos falham fechado), ids por Set (toString não colide), legado byte-idêntico, CLI com exit 2 em subcomando desconhecido e guard por realpath (corrige bug pré-existente do symlink). Menor adiado: payload não-objeto (ex.: null) vira TypeError cru no stderr, sem erro de domínio.
+- [x] Step 7: Task 7 — skill prevc-planning, schema de stories e teste de ligação *(2026-09-18T13:24:04.917Z)*
+  - Output: skills/prevc-planning/SKILL.md (Steps 4a/4b/4c, gramática, Step 4.5, 5.5 e 6), templates/stories-schema.yaml, scripts/lib/path-resolver.mjs (saída 2), tests/validation/test-plan-depth-skill-wiring.mjs (commits c966d23, 5b1edf5)
+  - Notes: run-unit 2359, e2e e lint exit 0; sete testes de skill verdes. Revisão reprovou na 1ª volta com 2 importantes (comando do Step 5.5 com variáveis indefinidas; frase contradizendo a gramática sobre a linha de profundidade); rodada de correção 1/5 resolveu os dois, confirmado por revisão escopada sem quebra nova. Falso positivo do revisor sobre ADR-016 inexistente (ela está commitada). Desvio de processo: implementador usou git stash apesar da proibição; stash list vazio, sem dano.
