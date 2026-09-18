@@ -6,6 +6,7 @@
 // Uso (CLI):
 //   node scripts/lib/devflow-config.mjs read-autofinish <path>  → disabled | all | {"bump":..,"commit":..,"push":..,"merge":..}
 //   node scripts/lib/devflow-config.mjs read-versioning <path>  → local | pipeline | none
+//   node scripts/lib/devflow-config.mjs read-planning-depth <path>  → adaptive | full
 // Qualquer erro de leitura/parse/arquivo-grande imprime o fallback seguro.
 
 import { readFileSync, statSync, existsSync } from "node:fs";
@@ -253,8 +254,15 @@ function main(argv) {
       console.error(String(e.message || e));
       process.exit(1);
     }
+  } else if (cmd === "read-planning-depth") {
+    const text = readTextOrNull(argv[1]);
+    const r = text == null ? { depth: "adaptive", unknownValue: null } : readPlanningDepth(text);
+    if (r.unknownValue != null) {
+      console.error(`aviso: planning.depth "${r.unknownValue}" desconhecido; usando full`);
+    }
+    process.stdout.write(r.depth + "\n");
   } else {
-    console.error("uso: devflow-config <read-autofinish|read-versioning|read-field <campo>|read-block-field <bloco> <campo>|read-verify> <path>");
+    console.error("uso: devflow-config <read-autofinish|read-versioning|read-field <campo>|read-block-field <bloco> <campo>|read-verify|read-planning-depth> <path>");
     process.exit(2);
   }
 }
@@ -319,4 +327,25 @@ export function readFrameworkVersionsFromPath(path) {
 export function readStandardsMaterialize(src) {
   const v = readBlockField(src, "standards", "materialize");
   return String(v).trim() !== "false";
+}
+
+/**
+ * `planning.depth` — default 'adaptive'. Só 'full' explícito muda o modo;
+ * qualquer outro valor não-vazio é desconhecido e cai em 'full' (fail-safe:
+ * o modo mais profundo), com `unknownValue` para o chamador avisar.
+ *
+ * Reusa readBlockField (ADR-011: parser único, sem re-parse ad-hoc). O
+ * findScalar por trás já remove comentário inline; aqui só falta tirar UM
+ * par de aspas (simples ou duplas) em volta do valor — YAML subset, não
+ * temos um parser de escalares completo.
+ */
+export function readPlanningDepth(src) {
+  const raw = readBlockField(src, "planning", "depth");
+  if (raw == null) return { depth: "adaptive", unknownValue: null };
+  const m = raw.match(/^(["'])(.*)\1$/);
+  const value = (m ? m[2] : raw).trim();
+  if (value === "") return { depth: "adaptive", unknownValue: null };
+  if (value === "adaptive") return { depth: "adaptive", unknownValue: null };
+  if (value === "full") return { depth: "full", unknownValue: null };
+  return { depth: "full", unknownValue: value };
 }

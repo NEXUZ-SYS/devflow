@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 
 const CLI = resolve(import.meta.dirname, '../../scripts/plan-depth-decision.mjs');
 const CHECK_CLI = resolve(import.meta.dirname, '../../scripts/plan-depth-check.mjs');
+const CONFIG_CLI = resolve(import.meta.dirname, '../../scripts/lib/devflow-config.mjs');
 
 function run(args, input = '') {
   return spawnSync('node', [CLI, ...args], { input, encoding: 'utf8' });
@@ -221,5 +222,42 @@ describe('plan-depth-check CLI', () => {
     );
     assert.equal(runCheck(['extract', 'valid-adaptive.md'], { cwd: FIXTURES_DIR }).status, 2);
     assert.equal(runCheck(['extract', 'valid-adaptive.md', 'Tarefa 1'], { cwd: FIXTURES_DIR }).status, 2);
+  });
+});
+
+describe('devflow-config read-planning-depth', () => {
+  function runConfig(args) {
+    return spawnSync('node', [CONFIG_CLI, ...args], { encoding: 'utf8' });
+  }
+
+  function writeConfig(content) {
+    const dir = mkdtempSync(join(tmpdir(), 'plan-depth-config-'));
+    const path = join(dir, '.devflow.yaml');
+    writeFileSync(path, content);
+    return path;
+  }
+
+  test('full', () => {
+    const path = writeConfig('planning:\n  depth: full\n');
+    const r = runConfig(['read-planning-depth', path]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'full\n');
+    assert.equal(r.stderr, '');
+  });
+
+  test('desconhecido', () => {
+    const path = writeConfig('planning:\n  depth: raso\n');
+    const r = runConfig(['read-planning-depth', path]);
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, 'full\n');
+    assert.match(r.stderr, /aviso/);
+  });
+
+  test('arquivo ausente', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'plan-depth-config-missing-'));
+    const path = join(dir, '.devflow.yaml');
+    const r = runConfig(['read-planning-depth', path]);
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, 'adaptive\n');
   });
 });
