@@ -277,6 +277,8 @@ const FINDING_FIXTURES = [
   ['map-partial.md', {}, ['MAP_PARTIAL']],
   ['map-missing.md', {}, ['MAP_MISSING']],
   ['map-mismatch.md', {}, ['MAP_MISMATCH']],
+  ['map-mismatch-orphan-row.md', {}, ['MAP_MISMATCH']],
+  ['map-mismatch-task-without-row.md', {}, ['MAP_MISMATCH']],
   ['map-no-context.md', {}, ['MAP_NO_CONTEXT']],
   ['map-no-approval.md', { autonomy: 'supervised' }, ['MAP_NO_APPROVAL']],
   ['map-not-approved.md', { autonomy: 'supervised' }, ['MAP_NOT_APPROVED']],
@@ -307,6 +309,55 @@ test('uma fixture por código', () => {
       `${file}: esperava {${expectedCodes.join(', ')}}, achou {${[...got].join(', ')}}`,
     );
   }
+});
+
+// --- MAP_MISMATCH: um caso por sítio de emissão ---
+//
+// map-mismatch.md cobre só o terceiro sítio (tarefa que difere da linha do mapa).
+// Os outros dois ganham fixture isolada: linha do mapa sem tarefa correspondente e
+// tarefa com linha de profundidade mas sem linha no mapa.
+
+test('MAP_MISMATCH: linha do mapa que não corresponde a nenhuma tarefa', () => {
+  const { findings } = checkPlan(readFixture('map-mismatch-orphan-row.md'), {});
+  assert.deepEqual(
+    findings.map((f) => [f.task, f.message]),
+    [
+      ['Task 7', 'linha do mapa de Task 7 não corresponde a nenhuma tarefa do plano'],
+      ['Task 8', 'linha do mapa de Task 8 não corresponde a nenhuma tarefa do plano'],
+    ],
+  );
+});
+
+test('MAP_MISMATCH: dois achados fora do plano ordenam de forma determinística', () => {
+  // Duas tarefas inexistentes caem no mesmo sortIndex. Com POSITIVE_INFINITY o
+  // comparador fazia Infinity - Infinity = NaN (comportamento indefinido pela
+  // spec); com um índice finito a ordem é estável e igual à das linhas do mapa.
+  const md = readFixture('map-mismatch-orphan-row.md');
+  const primeiro = checkPlan(md, {}).findings.map((f) => f.task);
+  const segundo = checkPlan(md, {}).findings.map((f) => f.task);
+  assert.deepEqual(primeiro, segundo);
+  assert.deepEqual(primeiro, ['Task 7', 'Task 8']);
+});
+
+test('MAP_MISMATCH: tarefa com linha de profundidade e sem linha no mapa', () => {
+  const { findings } = checkPlan(readFixture('map-mismatch-task-without-row.md'), {});
+  assert.deepEqual(
+    findings.map((f) => [f.task, f.message]),
+    [['Task 2', 'Task 2 tem linha de profundidade mas não tem linha no mapa']],
+  );
+});
+
+test('MAP_MISMATCH: achado fora do plano ordena depois das tarefas reais', () => {
+  // Task 1 (índice 0) difere do mapa; Task 9 é linha órfã. A real vem primeiro.
+  const md = readFixture('map-mismatch-orphan-row.md')
+    .replace('| Task 7 | contrato | — | tarefa que saiu do plano |\n', '')
+    .replace('| Task 8 | contrato | — | outra tarefa que saiu do plano |', '| Task 9 | contrato | — | tarefa que saiu do plano |')
+    .replace('| Task 1 | contrato | — | contrato simples |', '| Task 1 | completo | — | contrato simples |');
+  const { findings } = checkPlan(md, {});
+  assert.deepEqual(
+    findings.filter((f) => f.code === 'MAP_MISMATCH').map((f) => f.task),
+    ['Task 1', 'Task 9'],
+  );
 });
 
 // --- checkPlan: modos full / fim da execução / CRLF / cerca aninhada / ordem dos sinais ---

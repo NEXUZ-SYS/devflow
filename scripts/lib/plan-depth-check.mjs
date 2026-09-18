@@ -525,10 +525,15 @@ export function checkPlan(markdown, options = {}) {
   const legacy = tasks.every((t) => t.depthRaw === null) && map === null;
   const byId = new Map(tasks.map((t) => [t.id, t]));
 
+  // Tarefa fora do plano (ex.: linha do mapa sem tarefa) ordena DEPOIS de todas as
+  // tarefas reais. O índice é `tasks.length`, finito de propósito: com
+  // POSITIVE_INFINITY, dois achados do mesmo código apontando para tarefas
+  // inexistentes davam `Infinity - Infinity = NaN` no comparador de `raw.sort`, e
+  // comparador que devolve NaN é comportamento indefinido pela spec da linguagem.
   function sortIndexFor(task) {
     if (task === null) return -1;
     const t = byId.get(task);
-    return t ? t.index : Number.POSITIVE_INFINITY;
+    return t ? t.index : tasks.length;
   }
 
   const raw = [];
