@@ -624,7 +624,10 @@ A cada iteração, nesta ordem:
 1. `to-detail` → detalhar a story (seção 5, "Depois do gate"), com aprovação do usuário em
    assisted e do agente em autonomous (BLOCK escala). O caminho de `plan_task` só aceita letras,
    dígitos, `.`, `_`, `/` e `-`, porque vai entre aspas duplas num comando; o id, só `Task <id>`.
-   Numa story `strict`, mudar assinatura durante a execução escala;
+   Numa story `strict`, mudar assinatura durante a execução escala. O detalhamento é
+   retomável: como a aprovação vem antes do commit, uma retomada olha o estado do plano no git —
+   mudança não commitada significa que a aprovação ainda não houve (volta para a aprovação), e
+   árvore limpa significa que o plano já foi aprovado e commitado (vai direto atualizar a story);
 2. `ready-gates` → executar a story de gate, registrar o resultado; gate reprovado escala;
 3. `ready` → executar a próxima story.
 
