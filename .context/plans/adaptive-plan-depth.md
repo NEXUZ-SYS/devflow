@@ -155,9 +155,9 @@ phases:
           - "relatório de validação"
 generated: "2026-09-16"
 status: filled
-progress: 22
+progress: 28
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-18T12:20:15.944Z"
+lastUpdated: "2026-09-18T12:34:56.058Z"
 ---
 
 # Profundidade adaptativa dos planos
@@ -194,11 +194,11 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 
 ## Execution History
 
-> Last updated: 2026-09-18T12:20:15.944Z | Progress: 22%
+> Last updated: 2026-09-18T12:34:56.058Z | Progress: 28%
 
 ### phase-3 [DONE]
 - Started: 2026-09-17T00:46:15.212Z
-- Completed: 2026-09-18T12:20:15.863Z
+- Completed: 2026-09-18T12:34:56.058Z
 
 - [x] Step 1: Task 1 — lib e CLI de decisão de profundidade *(2026-09-17T00:55:34.641Z)*
   - Output: scripts/lib/plan-depth.mjs, scripts/plan-depth-decision.mjs, tests/validation/test-plan-depth-decision.mjs, tests/e2e/plan-depth.e2e.test.mjs (commit 21f19d9)
@@ -212,3 +212,6 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 - [x] Step 4: Task 4 — CLI check, extract e blocks com leitura segura *(2026-09-18T12:20:15.863Z)*
   - Output: scripts/plan-depth-check.mjs (check/extract/blocks com leitura segura) e casos E2E em tests/e2e/plan-depth.e2e.test.mjs (commit c5c2932)
   - Notes: 14 casos do brief em subprocesso; run-unit 2315, run-e2e e run-lint exit 0. Revisão: spec ✅, qualidade aprovada. Riscos conferidos pelo revisor: contenção por path.relative (recusa diretório irmão), symlink resolvido antes da comparação, FIFO recusado por fstat com O_NONBLOCK (testado ao vivo), descritor fechado em todo caminho, TypeError da lib vira saída 2. Menores adiados: Buffer.alloc de 1 MiB por chamada; dois estilos de erro (fail direto × CliError).
+- [x] Step 5: Task 5 — planning.depth no parser único *(2026-09-18T12:34:56.058Z)*
+  - Output: readPlanningDepth e subcomando read-planning-depth em scripts/lib/devflow-config.mjs; tests/lib/test-devflow-config-planning-depth.mjs e casos E2E (commit 9b16e3c)
+  - Notes: 9 casos unit + 3 E2E; run-unit 2324, e2e e lint exit 0; pureza e paridade do parser único verdes (nenhum import novo). Revisão: spec ✅, qualidade aprovada; revisor conferiu no CLI em execução: aspas malformadas caem em full com aviso, depth de outro bloco não vaza, arquivo ausente devolve adaptive. Menor adiado: trim redundante no valor já trimado.
