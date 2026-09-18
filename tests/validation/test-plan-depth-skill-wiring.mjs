@@ -34,6 +34,12 @@ const CALLS = {
     ["scripts/lib/devflow-config.mjs", "read-planning-depth"],
     ["scripts/plan-depth-check.mjs", "check"],
   ],
+  "skills/prevc-execution/SKILL.md": [
+    ["scripts/plan-depth-check.mjs", "check"],
+    ["scripts/plan-depth-check.mjs", "blocks"],
+    ["scripts/plan-depth-decision.mjs", "decide"],
+    ["scripts/lib/devflow-config.mjs", "read-planning-depth"],
+  ],
 };
 
 // PROBES — uma chamada canônica por par "<script> <sub>": os argumentos entram
@@ -48,6 +54,14 @@ const PROBES = {
   "scripts/lib/path-resolver.mjs adr-globs": { args: [], input: "" },
   "scripts/plan-depth-decision.mjs batch": { args: [], input: "[]" },
   "scripts/plan-depth-check.mjs check": { args: [FIXTURE], input: "" },
+  "scripts/plan-depth-check.mjs blocks": { args: [FIXTURE], input: "" },
+  "scripts/plan-depth-decision.mjs decide": {
+    args: [
+      "--touches-critical-guardrail=false", "--subtle-runtime-semantics=false",
+      "--defines-shared-contract=false", "--blocked-by-gate=false", "--floor=completo",
+    ],
+    input: "",
+  },
 };
 
 // findCalls — extrai pares [script, subcomando] do texto de uma skill, casando
