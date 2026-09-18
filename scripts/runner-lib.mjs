@@ -68,6 +68,11 @@ export function readStories(storiesPath) {
  * @param {number} maxRetries
  * @returns {object|null}
  */
+/** Story em esboço (comparando o valor — sempre string vinda do parser — após normalize NFC). */
+function isEsboco(story) {
+  return String(story.depth).normalize("NFC") === "esboço";
+}
+
 export function getNextStory(stories, maxRetries) {
   const byPriority = (a, b) =>
     parseInt(a.priority, 10) - parseInt(b.priority, 10);
@@ -85,19 +90,21 @@ export function getNextStory(stories, maxRetries) {
   }
 
   // 1. Recover stories stuck in_progress (session died)
-  const stuck = stories.filter((s) => s.status === "in_progress");
+  const stuck = stories.filter((s) => s.status === "in_progress" && !isEsboco(s));
   if (stuck.length > 0) return stuck.sort(byPriority)[0];
 
   // 2. Retry failed stories (within retry limit from config)
   const retryable = stories.filter(
     (s) =>
-      s.status === "failed" && parseInt(s.attempts || "0", 10) < maxRetries
+      s.status === "failed" &&
+      parseInt(s.attempts || "0", 10) < maxRetries &&
+      !isEsboco(s)
   );
   if (retryable.length > 0) return retryable.sort(byPriority)[0];
 
   // 3. Pick next pending story with resolved dependencies
   const pending = stories.filter(
-    (s) => s.status === "pending" && isUnblocked(s)
+    (s) => s.status === "pending" && isUnblocked(s) && !isEsboco(s)
   );
   if (pending.length > 0) return pending.sort(byPriority)[0];
 

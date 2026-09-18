@@ -1,7 +1,7 @@
 // Testes para a lib de despacho do orchestrator.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeStories, sanitizeProjectId, maxWidthFrom, independentCount } from "../../scripts/lib/orchestrator-dispatch.mjs";
+import { normalizeStories, sanitizeProjectId, maxWidthFrom, independentCount, countWithDepth } from "../../scripts/lib/orchestrator-dispatch.mjs";
 
 describe("normalizeStories", () => {
   it("mapeia blocked_by → depends_on", () => {
@@ -50,5 +50,32 @@ describe("independentCount", () => {
   });
   it("vazio → 0", () => {
     assert.equal(independentCount([]), 0);
+  });
+});
+
+describe("countWithDepth", () => {
+  it("conta stories com depth", () => {
+    assert.equal(
+      countWithDepth([{ id: "a", depth: "completo" }, { id: "b", depth: "contrato" }]),
+      2
+    );
+  });
+  it("nenhuma com depth (legado) → 0", () => {
+    assert.equal(countWithDepth([{ id: "a" }, { id: "b" }]), 0);
+  });
+  it("valida — depth inválido lança", () => {
+    assert.throws(() => countWithDepth([{ id: "a", depth: null }]), /depth inválido/);
+  });
+  it("valida — campo novo sem depth lança", () => {
+    assert.throws(() => countWithDepth([{ id: "a", has_plan_task: true }]), /depth ausente/);
+  });
+  it("valida — gate sem depth lança", () => {
+    assert.throws(() => countWithDepth([{ id: "a", gate: true }]), /depth ausente/);
+  });
+  it("valida — depth ausente num conjunto com depth lança", () => {
+    assert.throws(
+      () => countWithDepth([{ id: "a" }, { id: "b", depth: "contrato" }]),
+      /depth ausente/
+    );
   });
 });

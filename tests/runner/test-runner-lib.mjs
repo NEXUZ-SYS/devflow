@@ -175,6 +175,22 @@ describe("getNextStory", () => {
     assert.equal(getNextStory([], 2), null);
   });
 
+  it("should ignore stories in esboço", () => {
+    const stories = [
+      { id: "S1", status: "pending", priority: "1", depth: "esboço", blocked_by: "" },
+      { id: "S2", status: "pending", priority: "2", depth: "contrato", blocked_by: "" },
+    ];
+    const next = getNextStory(stories, 2);
+    assert.equal(next.id, "S2");
+  });
+
+  it("should return null when only esboço is pending", () => {
+    const stories = [
+      { id: "S1", status: "pending", priority: "1", depth: "esboço", blocked_by: "" },
+    ];
+    assert.equal(getNextStory(stories, 2), null);
+  });
+
   it("should sort by priority among same-status candidates", () => {
     const stories = [
       { id: "S3", status: "pending", priority: "3", blocked_by: "" },
