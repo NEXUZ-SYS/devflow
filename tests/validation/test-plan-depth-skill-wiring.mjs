@@ -40,6 +40,13 @@ const CALLS = {
     ["scripts/plan-depth-decision.mjs", "decide"],
     ["scripts/lib/devflow-config.mjs", "read-planning-depth"],
   ],
+  "skills/autonomous-loop/SKILL.md": [
+    ["scripts/lib/orchestrator-dispatch.mjs", "count-with-depth"],
+    ["scripts/lib/orchestrator-dispatch.mjs", "to-detail"],
+    ["scripts/lib/orchestrator-dispatch.mjs", "ready-gates"],
+    ["scripts/lib/orchestrator-dispatch.mjs", "ready"],
+    ["scripts/plan-depth-check.mjs", "extract"],
+  ],
 };
 
 // PROBES — uma chamada canônica por par "<script> <sub>": os argumentos entram
@@ -62,6 +69,11 @@ const PROBES = {
     ],
     input: "",
   },
+  "scripts/lib/orchestrator-dispatch.mjs count-with-depth": { args: [], input: '{"stories":[]}' },
+  "scripts/lib/orchestrator-dispatch.mjs to-detail": { args: [], input: '{"stories":[]}' },
+  "scripts/lib/orchestrator-dispatch.mjs ready-gates": { args: [], input: '{"stories":[]}' },
+  "scripts/lib/orchestrator-dispatch.mjs ready": { args: [], input: '{"stories":[]}' },
+  "scripts/plan-depth-check.mjs extract": { args: [FIXTURE, "Task 1"], input: "" },
 };
 
 // findCalls — extrai pares [script, subcomando] do texto de uma skill, casando
