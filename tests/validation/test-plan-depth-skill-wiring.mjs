@@ -207,6 +207,36 @@ test("Step 2.5 usa git status só para decidir se há o que commitar (item 6)", 
   assert.match(comGitStatus[0], /docs\(plan\): detalha o bloco pós-/);
 });
 
+// ─── autonomous-loop Step 2: itens 1 e 2 filtram profundidade ────────────────
+//
+// Os itens 3 e 4 vêm da lib (que já exclui esboço); os itens 1 e 2 (`in_progress`
+// e `failed` com retry) escolhem lendo stories.yaml direto e podiam mandar uma
+// story em esboço para o Step 3 — despachar tarefa em esboço, proibido pelo ADR.
+
+test("Step 2 filtra profundidade executável nos itens 1 e 2", () => {
+  const step = sectionOf(read(LOOP_SKILL), "### Step 2: Story Selection");
+
+  const itens = step.split(/^\d+\. /m);
+  const inProgress = itens.find((i) => i.includes("status: in_progress"));
+  const failed = itens.find((i) => i.includes("status: failed"));
+  assert.ok(inProgress, "item 1 (in_progress) não encontrado no Step 2");
+  assert.ok(failed, "item 2 (failed) não encontrado no Step 2");
+  assert.match(inProgress, /executable depth/i, "item 1 precisa exigir profundidade executável");
+  assert.match(failed, /executable depth/i, "item 2 precisa exigir profundidade executável");
+
+  // A regra precisa estar escrita, não só referida: legada = executável; com
+  // depth, só completo e contrato.
+  assert.match(step, /no `depth` key.*legacy.*executable/is);
+  assert.match(step, /`completo`\s+or\s+`contrato`/);
+
+  // E o destino de uma story em esboço que aparece in_progress/failed.
+  assert.match(
+    step,
+    /esboço.*`in_progress`.*`failed`.*Step 2\.5/is,
+    "o Step 2 precisa mandar a story em esboço para o Step 2.5, nunca para o Step 3",
+  );
+});
+
 test("cada chamada existe e aceita o subcomando", () => {
   for (const [script, sub] of uniquePairs(CALLS)) {
     const probe = PROBES[`${script} ${sub}`];

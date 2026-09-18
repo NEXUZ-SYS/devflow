@@ -100,8 +100,10 @@ Antes da seleção story-by-story, decidir se a fase E roda em **paralelo via AO
 
 Select the next story using this priority. When `stories.yaml` has stories with `depth`, items 3 and 4 come from the lib — never pick those stories by reading `stories.yaml` alone.
 
-1. Stories with `status: in_progress` (session died mid-execution — treat as retry)
-2. Stories with `status: failed` and `attempts < max_retries_per_story` (retry)
+**Executable depth (items 1 and 2).** Items 1 and 2 read `stories.yaml` directly, so they must apply the depth filter themselves: a story with no `depth` key is a legacy story and is executable; a story with `depth` is executable only when the value is exactly `completo` or `contrato` (normalize it: NFC, cut at the first ` #`, trim — the schema documents these fields and a stray inline comment must not turn into an executable depth). Anything else — `esboço`, empty, unknown value — is **not** executable. A story in `esboço` that shows up as `in_progress` or `failed` goes to **Step 2.5** (detail it), never to Step 3: the ADR forbids executing or dispatching a sketch.
+
+1. Stories with `status: in_progress` **and an executable depth** (session died mid-execution — treat as retry)
+2. Stories with `status: failed`, `attempts < max_retries_per_story` **and an executable depth** (retry)
 3. **Only when stories have `depth`:** ask the lib, in this order. Build the JSON with **all** stories and only the fields `id`, `status`, `depth`, `gate`, `blocked_by`, `strict`, `target_depth` and `has_plan_task` (never title, description or plan text). `doneIds` are the ids with `status: completed`; `inFlightIds` are the ids with `status` `in_progress`, `failed` or `escalated`.
 
    ```bash
