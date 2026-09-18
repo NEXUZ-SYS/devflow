@@ -155,9 +155,9 @@ phases:
           - "relatório de validação"
 generated: "2026-09-16"
 status: filled
-progress: 6
+progress: 11
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-17T00:55:35.089Z"
+lastUpdated: "2026-09-18T11:38:13.527Z"
 ---
 
 # Profundidade adaptativa dos planos
@@ -194,12 +194,15 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 
 ## Execution History
 
-> Last updated: 2026-09-17T00:55:35.089Z | Progress: 6%
+> Last updated: 2026-09-18T11:38:13.527Z | Progress: 11%
 
 ### phase-3 [DONE]
 - Started: 2026-09-17T00:46:15.212Z
-- Completed: 2026-09-17T00:55:34.641Z
+- Completed: 2026-09-18T11:38:13.527Z
 
 - [x] Step 1: Task 1 — lib e CLI de decisão de profundidade *(2026-09-17T00:55:34.641Z)*
   - Output: scripts/lib/plan-depth.mjs, scripts/plan-depth-decision.mjs, tests/validation/test-plan-depth-decision.mjs, tests/e2e/plan-depth.e2e.test.mjs (commit 21f19d9)
   - Notes: TDD RED→GREEN com evidência; 17 unit + 8 E2E; run-unit 2276/2276; lint ok; run-e2e exit 0 (conferido pelo revisor). Revisão da tarefa: spec ✅, qualidade aprovada. Menores adiados: lista de sinais booleanos duplicada no CLI (derivar de SIGNAL_CODES); relatório sem run-e2e.sh.
+- [x] Step 2: Task 2 — parser de plano (CRLF, marcações ancoradas, cercas CommonMark, sem retrocesso) *(2026-09-18T11:38:13.527Z)*
+  - Output: scripts/lib/plan-depth-check.mjs (parsePlan, extractTask), tests/lib/test-plan-depth-check.mjs, tests/fixtures/plan-depth/{valid-adaptive,legacy,nested-fence}.md (commit 3e89deb)
+  - Notes: 21 casos do brief, TDD RED→GREEN; run-unit 2297/2297, run-e2e e run-lint exit 0. Revisão: spec ✅, qualidade aprovada; fixtures conferidas linha a linha (consumidas pela Task 3); levelText preserva (strict); parser linear (sem regex com retrocesso). Sessão caiu no meio; implementador retomado por SendMessage para fechar runners, commit e relatório. Menores adiados: dupla normalização em extractTask, aritmética duplicada na cerca sem fechamento, falta assert direto de levelText e de testCases populado.
