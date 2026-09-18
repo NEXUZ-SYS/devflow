@@ -13,7 +13,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { resolveAdrPath } from "../../scripts/lib/path-resolver.mjs";
+
+const CLI = new URL("../../scripts/lib/path-resolver.mjs", import.meta.url).pathname;
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "adr-path-"));
@@ -93,4 +96,17 @@ test("resolveAdrPath: neither path exists", () => {
     "canonical always in readPaths even when not on disk");
   assert.equal(r.isLegacy, false);
   cleanup();
+});
+
+// CLI — subcomando ausente ou desconhecido sai com 2 (fail-closed: Task 7).
+test("path-resolver CLI: subcomando desconhecido sai com 2", () => {
+  const r = spawnSync("node", [CLI, "bogus"], { encoding: "utf8" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /uso: path-resolver\.mjs adr-globs/);
+});
+
+test("path-resolver CLI: sem subcomando sai com 2", () => {
+  const r = spawnSync("node", [CLI], { encoding: "utf8" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /uso: path-resolver\.mjs adr-globs/);
 });

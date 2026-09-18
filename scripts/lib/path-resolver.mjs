@@ -28,10 +28,15 @@ export function resolveAdrPath(projectRoot) {
 
 // CLI: node path-resolver.mjs adr-globs → imprime "<dir>/*.md ..." dos readPaths
 // de ADR (canonical primeiro). Consumido por skills sem `node -e` (SI-1).
+// Subcomando ausente ou desconhecido sai com 2 (fail-closed: um digitado errado
+// não pode virar silêncio + exit 0, que esconderia o subcomando inexistente).
 if (import.meta.url === `file://${process.argv[1]}`) {
   const [cmd] = process.argv.slice(2);
   if (cmd === "adr-globs") {
     const { readPaths } = resolveAdrPath(process.cwd());
     process.stdout.write(readPaths.map(d => d + "/*.md").join(" "));
+  } else {
+    console.error("uso: path-resolver.mjs adr-globs");
+    process.exit(2);
   }
 }

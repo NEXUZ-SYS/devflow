@@ -21,7 +21,7 @@ You MUST create a task for each of these items and complete them in order:
 1. **Gather project context** (mode-aware)
 2. **Invoke brainstorming** — `superpowers:brainstorming` for the 9-step Socratic process
 3. **Enrich spec with context** — annotate spec with codebase-specific details
-4. **Write implementation plan** — `superpowers:writing-plans`
+4. **Write implementation plan** — `superpowers:writing-plans`, com profundidade adaptativa por tarefa (4a esqueleto, 4b profundidade, 4c detalhamento)
 5. **Handoff to dotcontext** (mode-aware)
 6. **Gate check** — spec approved + plan written = ready to advance
 
@@ -211,7 +211,94 @@ A oferta sempre cita a frase-chave exata do spec (transparência).
 
 **REQUIRED SUB-SKILL:** Invoke `superpowers:writing-plans`
 
-The plan follows superpowers format (bite-sized 2-5 minute tasks, TDD, DRY, YAGNI) but with DevFlow additions:
+The plan follows superpowers format (bite-sized 2-5 minute tasks, TDD, DRY, YAGNI) but with DevFlow additions.
+
+No início do Step 4, leia `planning.depth` pelo parser único (ADR-011):
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/lib/devflow-config.mjs" read-planning-depth .context/.devflow.yaml
+```
+
+- **`adaptive`** (padrão): rode os três passos abaixo, em ordem — 4a (esqueleto), 4b (profundidade) e 4c (detalhamento). O mapa é aprovado antes do 4c porque o detalhamento é a parte cara.
+- **`full`**: pule 4a e 4b. O 4c roda como o Step 4 de antes da profundidade adaptativa — toda tarefa sai completa, o plano sai sem `## Mapa de profundidade`.
+
+### Step 4a — Esqueleto
+
+Escreva as tarefas do plano só com o essencial para decidir a profundidade — nenhum corpo, nenhum passo com checkbox ainda:
+
+- `### Task <id>: <título>`, com `<id>` único no plano, casando `[A-Za-z0-9.]+` (aceita `7`, `7b`, `A0`, `1.4`). Os ids não mudam depois deste passo: `plan_task` (Step 4.5) e o rastreio de progresso dependem deles.
+- `**Files:**` e `**Interfaces:**` que já dá pra prever, para alimentar `definesSharedContract` no 4b.
+- `**Gate:** <o que valida>` na tarefa de que outras dependem.
+- `**Destrava com:** Task 2` (ou `Task 2, Task 5`) na tarefa bloqueada por um ou mais gates.
+
+Nenhuma interface exata, caso de teste ou código ainda — isso é o Step 4c, depois que o mapa do 4b sair aprovado.
+
+### Step 4b — Profundidade
+
+Para cada tarefa do esqueleto, avalie os quatro sinais da regra determinística (spec, ADR-016), com o contexto do Step 1 (ADRs, knowledge, pedido do usuário):
+
+| Sinal | `true` quando |
+|---|---|
+| `touchesCriticalGuardrail` | Errar custa caro: ADR com categoria `seguranca` no índice, knowledge de `business-compliance`, `product-policies` ou `operations-{secret-rotation,rollback,incident-response}`, ou o pedido nomeia autenticação, isolamento de dados, criptografia, migração ou pagamentos |
+| `subtleRuntimeSemantics` | A correção depende de tempo, ordem, concorrência, retry/backoff ou falha parcial |
+| `definesSharedContract` | Duas ou mais tarefas do plano consomem a interface — olhe o grafo de dependências do esqueleto, NUNCA o path do arquivo |
+| `blockedByGate` | A tarefa vem depois de um gate ainda não concluído (`**Destrava com:**` do 4a) |
+
+O bloco `<ADR_GUARDRAILS>` do Step 1 não traz a categoria da ADR. Localize o índice para ler a coluna "Categoria":
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/lib/path-resolver.mjs" adr-globs
+```
+
+Devolve os diretórios de ADR (canonical primeiro); leia o `README.md` de lá e cruze a coluna "Categoria" com o assunto de cada tarefa.
+
+Envie os sinais de **todas** as tarefas numa chamada só (`batch`), nunca uma por tarefa. O JSON leva só o id da tarefa e os quatro booleanos — NUNCA o título ou qualquer prosa da tarefa, porque uma linha de texto do plano poderia fechar o heredoc. Use sempre delimitador entre aspas (`<<'JSON'`, nunca `<<JSON`), para o shell não expandir nada dentro:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-depth-decision.mjs" batch <<'JSON'
+[
+  { "task": "Task 1", "signals": { "touchesCriticalGuardrail": false, "subtleRuntimeSemantics": false, "definesSharedContract": true, "blockedByGate": false } },
+  { "task": "Task 2", "signals": { "touchesCriticalGuardrail": true, "subtleRuntimeSemantics": false, "definesSharedContract": false, "blockedByGate": false } }
+]
+JSON
+```
+
+O comando devolve `[{ task, level, targetLevel, strict, reasons }]`. Com o resultado:
+
+1. Escreva `## Mapa de profundidade` no cabeçalho do plano (ver `### Plan Header Extension`).
+2. Em cada tarefa, logo abaixo de `**Agent:**`, escreva `**Profundidade:** <nível> · sinais: <códigos | —> · motivo: <texto livre>` (gramática completa abaixo).
+
+**Aprovação do mapa**, conforme a autonomia do workflow:
+- **Supervised:** mostre a tabela do mapa ao usuário e PARE até ele aprovar. Grave `**Aprovação do mapa:** usuário em <AAAA-MM-DD>`.
+- **Assisted e autonomous:** grave `**Aprovação do mapa:** dispensada (<autonomia>) — revisada na fase R` e siga sem parar.
+
+**Sem ADR nem knowledge carregados no Step 1:** a base já é `contrato`, subindo só quando o próprio pedido nomeia um tema crítico. Grave `**Contexto da decisão:** sem contexto — nenhuma ADR nem knowledge carregada; base contrato, subida só por tema crítico no pedido`.
+
+### Step 4c — Detalhamento
+
+Invoque `superpowers:writing-plans` para escrever cada tarefa até o nível aprovado no mapa:
+
+| Nível | O que a tarefa traz |
+|---|---|
+| **completo** | Código final em cada passo, como hoje |
+| **contrato** | `**Files:**`, `**Interfaces:**` com assinaturas exatas, `**Casos de teste:**` (nome, entrada, resultado esperado) e `**Aceite:**`. Sem corpo de implementação. Um bloco de referência (primeira linha `// referência — não é a implementação` ou equivalente na linguagem do bloco, até 10 linhas) só quando a API é obscura ou para o exemplo de chamada exigido pelo `strict` |
+| **esboço** | `**Objetivo:**`, `**Entregável:**` e o `**Destrava com:**` herdado do 4a. Sem passos com checkbox nem bloco cercado: a fase E detalha antes de executar |
+
+**Precedência sobre o `writing-plans`:** nas tarefas em contrato e esboço, o nível decidido no 4b prevalece sobre a regra de "código em todo passo" do `writing-plans`. "No Placeholders" continua valendo para o que o nível exige — um contrato com `TBD` numa assinatura, ou um esboço sem `**Entregável:**` observável, é inválido do mesmo jeito.
+
+**`strict`:** quando o mapa marca a tarefa como `(strict)` (duas ou mais tarefas consomem a interface), o contrato traz todas as assinaturas, todos os códigos de erro e um exemplo de chamada no bloco de referência. Não sobe para completo — no nível contrato as assinaturas já são o contrato.
+
+`full` pula o 4a e o 4b: toda tarefa sai completa, como o Step 4 de antes da profundidade adaptativa.
+
+### Gramática da profundidade
+
+- **Fim de linha:** `\r\n` e `\r` viram `\n` antes de qualquer leitura pelo verificador.
+- **Marcações** (`**Profundidade:**`, `**Gate:**`, `**Destrava com:**`, `**Resultado do gate:**`, `**Casos de teste:**`, `**Contexto da decisão:**`, `**Aprovação do mapa:**`) só valem no início da linha e fora de bloco cercado. Vale a primeira ocorrência dentro da tarefa (ou do mapa); no meio de uma frase é texto comum, não marcação.
+- **Cercas** seguem o CommonMark: abrem com 3 ou mais crases ou tils e só fecham com o mesmo caractere e comprimento ≥ ao da abertura. Cabeçalhos e marcações dentro de um bloco cercado são ignorados — planos costumam trazer markdown de exemplo, inclusive cerca de 4 crases com cerca de 3 dentro.
+- **Linha de profundidade**, logo abaixo de `**Agent:**`: `**Profundidade:** <nível> · sinais: <códigos | —> · motivo: <texto livre>`.
+  - `<nível>` é `completo`, `contrato` ou `esboço → <completo|contrato>`, seguido de ` (strict)` quando for o caso.
+  - Os separadores são exatos: ` · ` (U+00B7) e ` → ` (U+2192). Grafias como `->` ou `|` são rejeitadas pelo verificador. A linha é dividida só nos dois primeiros ` · ` — o motivo pode conter ` · ` à vontade.
+  - `<códigos>` vêm de `reasons` (a ordem canônica dos sinais), separados por `, `, lidos como conjunto. `—` significa nenhum sinal.
 
 ### Plan Header Extension
 ```markdown
@@ -225,14 +312,29 @@ The plan follows superpowers format (bite-sized 2-5 minute tasks, TDD, DRY, YAGN
 **Agents:** [Which agents will be involved in execution]
 
 ---
+
+## Mapa de profundidade
+
+**Contexto da decisão:** [N ADRs e M docs de knowledge carregados no Step 1 — ou a linha "sem contexto" do 4b]
+**Aprovação do mapa:** [usuário em AAAA-MM-DD — ou "dispensada (<autonomia>) — revisada na fase R"]
+
+| Tarefa | Nível | Sinais | Motivo |
+|---|---|---|---|
+| Task 2 | contrato | — | [motivo] |
+| Task 4 | contrato (strict) | definesSharedContract | [motivo] |
 ```
+**Só com `planning.depth: adaptive`** (Step 4b). Com `full`, o header não traz `## Mapa de profundidade`.
 
 ### Agent Annotations Per Task
-For each task group, note which agent role is best suited:
+For each task group, note which agent role is best suited. The agent annotation now sits under a `### Task N:` heading (not `## Task Group:`), right after the depth line written in Step 4b:
 ```markdown
-## Task Group: API Layer
+### Task 3: API Layer — create endpoint
+
 **Agent:** backend-specialist
 **Handoff from:** architect (after design review)
+**Profundidade:** contrato · sinais: — · motivo: endpoint novo sem sinal crítico
+**Gate:** contrato do endpoint aprovado
+**Destrava com:** Task 1
 
 - [ ] Step 1: Write failing test for endpoint
 - [ ] Step 2: Run test, confirm failure
@@ -240,6 +342,8 @@ For each task group, note which agent role is best suited:
 ```
 
 ### Step 4.5: Generate stories.yaml (if autonomy is assisted or autonomous)
+
+Só gere `stories.yaml` depois que o verificador do Step 5.5 sair com **0** — um nível corrigido no 5.5 não pode deixar `depth` desatualizado nas stories. Se o Step 5.5 ainda não rodou (ou saiu diferente de 0), volte lá antes de continuar.
 
 After the plan is written and approved, decompose it into stories for the autonomous loop.
 
@@ -271,21 +375,31 @@ When `--from-prd` is set or prevc-flow detected an active PRD:
 
 #### Path B: From implementation plan (default)
 
+**Uma tarefa = uma story.** Cada `### Task <id>:` do plano vira exatamente uma story — nunca mais, nunca menos. Tarefa grande demais é dividida na fase P (right-sizing do `writing-plans`, Step 4a), antes das stories existirem; dividir depois só vale para uma story sem `plan_task` (comportamento legado).
+
 1. Read the implementation plan
-2. For each task group in the plan, create a story entry:
+2. For each task in the plan, create a story entry:
    - `id`: Sequential (S1, S2, S3, ...)
-   - `title`: Task group title
-   - `description`: Combine the task group's steps into a concise description that fits in 1 context window
+   - `title`: Task title
+   - `description`: Combine the task's steps into a concise description that fits in 1 context window (tarefa em esboço: use o `**Objetivo:**`)
    - `agent`: Use the agent annotation from the plan (e.g., `backend-specialist`)
    - `priority`: Sequential based on plan order
-   - `blocked_by`: Derive from task dependencies (if Task 3 depends on Task 1, S3 blocked_by [S1])
+   - `blocked_by`: Derive from task dependencies (if Task 3 depends on Task 1, S3 blocked_by [S1]) **e** inclui a story de toda tarefa listada em `**Destrava com:**` — os gates que a tarefa espera
+   - `depth`: da linha `**Profundidade:**` da tarefa — `completo`, `contrato` ou `esboço`
+   - `target_depth`: só quando `depth` é `esboço` — o nível que a tarefa assume quando o gate que a destrava aprova
+   - `strict`: `true` quando a linha de profundidade traz `(strict)`
+   - `gate`: `true` na story de uma tarefa com `**Gate:**`
+   - `acceptance`: de `**Aceite:**` (tarefa completa ou contrato) ou de `**Entregável:**` (tarefa em esboço)
+   - `plan_task`: ponteiro para a tarefa no plano canônico — `"<caminho do plano>#Task <id>"`
 3. Set escalation defaults from `templates/stories-schema.yaml`
 4. Write to `.context/workflow/stories.yaml`
 5. Announce: "Generated stories.yaml with <N> stories for autonomous execution."
 
 **Reference:** See `templates/stories-schema.yaml` for the full schema.
 
-**Important:** Each story MUST fit in a single context window. If a task group is too large, split it into multiple stories. A good story is: one model, one endpoint, one component, one migration — not "build the entire API."
+**Important:** Each story MUST fit in a single context window. Splitting after the fact only applies to a story without `plan_task` (legacy shape) — a story with `plan_task` maps 1:1 to a plan task, right-sized already in Step 4a. If a task group is too large, split it at planning time, not here. A good story is: one model, one endpoint, one component, one migration — not "build the entire API."
+
+**Planos com profundidade rodam no loop sequencial.** Quando alguma story tem `depth`, o modo paralelo do AO (Step 1.6 do `autonomous-loop`) não roda: o `ao spawn` não entrega o corpo de um contrato ao worker (decisão 10 do design). Para paralelizar, use `planning.depth: full` — plano `full` gera stories sem os seis campos novos, no formato legado.
 
 ## Step 5: Handoff to Dotcontext
 
@@ -318,20 +432,35 @@ No conversion — execution follows superpowers workflow.
 <HARD-GATE>
 Before the Planning gate can pass, verify the implementation plan follows TDD ordering:
 
-1. **Every task group must start with a test step** — "Write failing test" before any "Implement" step
+1. **Every task group must start with a test step** — "Write failing test" before any "Implement" step. Numa tarefa em **contrato**, `**Casos de teste:**` (nome, entrada, resultado esperado) já É o teste declarado — o executor escreve o teste a partir desses casos antes de implementar; não exija um passo "Write failing test" separado.
 2. **Test types must be specified** — each task group must declare which test types are needed:
    - Unit tests (always)
    - Integration tests (if task touches API, DB, or service boundaries)
    - E2E tests (if task touches auth, payments, user flows, CLI tools)
 3. **No implementation step without a preceding test step** — if a task group has implementation code but no test code before it, the plan is invalid
+4. **Tarefa em esboço é isenta.** Sem passos e sem código, não há o que validar aqui — o test-first dela é cobrado no detalhamento da fase E, quando o gate que a destrava aprova.
 
 **Quick check:** Scan the plan for task groups. For each group:
-- Does "test" or "spec" appear BEFORE "implement" or "code"?
+- Does "test" or "spec" appear BEFORE "implement" or "code"? (tarefa em contrato: `**Casos de teste:**` conta como o teste)
 - Are test types annotated? (e.g., `**Tests:** unit + integration`)
-- Is there at least one test file path in the `Test:` field?
+- Is there at least one test file path in the `Test:` field, OR — numa tarefa em contrato — pelo menos um item em `**Casos de teste:**`?
+- A tarefa é esboço? Pule a checagem acima para ela.
 
 If any task group violates test-first ordering, fix the plan before advancing.
 </HARD-GATE>
+
+### Rodar o verificador de profundidade
+
+Depois da checagem de test-first, rode o verificador mecânico sobre o plano escrito no Step 4c:
+
+```bash
+node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-check.mjs" check "$PLANO" --depth="$DEPTH" --require-map --autonomy="$AUTONOMY"
+```
+
+com `$PLANO` (o arquivo do plano), `$DEPTH` (o valor lido no início do Step 4) e `$AUTONOMY` (a autonomia do workflow) definidos no mesmo comando. Omita `--require-map` quando `$DEPTH` é `full` — plano `full` não tem mapa nem linhas de profundidade. O Step 5.5 só passa com o verificador saindo em **0**:
+- Saída 0: sem achados, siga para o Step 4.5.
+- Saída 1: achados (`findings`) em JSON no stdout — corrija o plano (ou o mapa) e rode de novo.
+- Saída 2: uso errado ou arquivo de plano recusado.
 
 ### Emitir `requiredSignals` no plano
 
@@ -358,6 +487,7 @@ The Planning phase gate requires:
 - Design spec written and approved by user
 - Implementation plan written
 - Plan validates test-first ordering (Step 5.5)
+- Verificador de profundidade (`plan-depth-check.mjs check`) roda com saída 0 — cobre a aprovação do mapa quando `planning.depth` é `adaptive`
 - Plan linked to workflow (Full mode) or saved to docs/
 
 **When gate is met:** Announce readiness to advance.

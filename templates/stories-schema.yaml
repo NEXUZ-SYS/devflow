@@ -25,7 +25,16 @@ stories:
     priority: 1                      # execution order (lower = first)
     status: pending                  # pending | in_progress | completed | failed | escalated
     attempts: 0
-    blocked_by: []                   # story IDs that must complete first
+    blocked_by: []                   # story IDs that must complete first (includes gate stories from **Destrava com:**)
+    # Adaptive plan depth fields — present only when the plan has a depth map
+    # (## Mapa de profundidade). Legacy stories (nenhuma story do arquivo tem
+    # depth) omitem os seis campos abaixo:
+    depth: contrato            # completo | contrato | esboço
+    target_depth: completo     # só quando depth é esboço
+    strict: false
+    gate: false                # true na story de uma tarefa com **Gate:**
+    acceptance: "<de **Aceite:** ou, em esboço, de **Entregável:**>"
+    plan_task: "docs/superpowers/plans/2026-09-20-exemplo.md#Task 4"
     # Fields populated during/after execution:
     # duration_s: 0
     # error: "<last error message>"
