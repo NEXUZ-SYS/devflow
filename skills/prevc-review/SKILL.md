@@ -61,8 +61,20 @@ Review the implementation plan for:
 - **Completeness:** All steps from spec are covered
 - **Ordering:** Dependencies between tasks are correct
 - **TDD compliance:** Every task follows RED-GREEN-REFACTOR
-- **Granularity:** Each step is 2-5 minutes (superpowers standard)
+- **Granularity:** Each step is 2-5 minutes (superpowers standard) — vale para tarefas em **completo** e **contrato**; tarefa em **esboço** não tem passos.
 - **Agent annotations:** Correct roles assigned to task groups
+- **Depth:** o plano bate com o nível aprovado no mapa de profundidade. Rode o verificador com os mesmos parâmetros do Step 5.5 do `prevc-planning` — o bloco abaixo é autossuficiente, definindo `PLANO`, `DEPTH` e `AUTONOMY` no mesmo comando:
+
+  ```bash
+  PLANO="<caminho do plano em revisão>"
+  DEPTH=$(node "${CLAUDE_PLUGIN_ROOT}/scripts/lib/devflow-config.mjs" read-planning-depth .context/.devflow.yaml)
+  AUTONOMY="<supervised|assisted|autonomous — a autonomia deste workflow>"
+  REQUIRE_MAP="--require-map"; [ "$DEPTH" = "full" ] && REQUIRE_MAP=""
+  node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-check.mjs" check "$PLANO" --depth="$DEPTH" $REQUIRE_MAP --autonomy="$AUTONOMY"
+  ```
+
+  Achado `LEVEL_MISMATCH` vira **REVISE**. O verificador é mecânico — perceber que um sinal foi mal avaliado (em especial `definesSharedContract`, quando a interface tem dois ou mais consumidores) continua sendo trabalho do revisor.
+  Numa tarefa em **esboço**, revise só objetivo, entregável e gate.
 
 ## Step 4: Security Review (if applicable)
 

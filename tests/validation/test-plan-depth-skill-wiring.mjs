@@ -30,6 +30,10 @@ const CALLS = {
     ["scripts/plan-depth-decision.mjs", "batch"],
     ["scripts/plan-depth-check.mjs", "check"],
   ],
+  "skills/prevc-review/SKILL.md": [
+    ["scripts/lib/devflow-config.mjs", "read-planning-depth"],
+    ["scripts/plan-depth-check.mjs", "check"],
+  ],
 };
 
 // PROBES — uma chamada canônica por par "<script> <sub>": os argumentos entram

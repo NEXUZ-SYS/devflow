@@ -118,7 +118,7 @@ Control how much human involvement each workflow requires:
 | Mode | Syntax | Human Involvement |
 |------|--------|------------------|
 | **supervised** | `/devflow <desc>` (default) | Human approves every phase |
-| **assisted** | `/devflow autonomy:assisted <desc>` | Human in P+R+V+C, autonomous E |
+| **assisted** | `/devflow autonomy:assisted <desc>` | Human in P+R+V+C, autonomous E (pausa para o usuário aprovar o bloco detalhado depois de cada gate) |
 | **autonomous** | `/devflow auto <desc>` | Fully autonomous, escalates on failure |
 
 **For existing projects with PRD:** Use `/devflow auto --from-prd` to convert PRD phases into stories.yaml without brainstorming. Stories are enriched with existing `.context/docs/` (codebase map, project overview, conventions).

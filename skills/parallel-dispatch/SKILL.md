@@ -32,6 +32,7 @@ From the implementation plan, find task groups where:
 - [ ] No shared files being modified
 - [ ] No ordering requirement
 - [ ] Each task is self-contained
+- [ ] Nenhuma tarefa em esboço nem tarefa com **Gate:**
 
 ### Step 2: Prepare Dispatch
 
@@ -42,6 +43,7 @@ Agent: [which specialist]
 Inputs: [files to read, context needed]
 Outputs: [files to create/modify]
 Verification: [how to verify completion]
+Depth: [completo | contrato]
 ```
 
 ### Step 3: Dispatch

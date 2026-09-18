@@ -71,7 +71,7 @@ Parse the `autonomy:X` parameter from the command, or default to `supervised`:
 | Parameter | Mode | Behavior |
 |-----------|------|----------|
 | `autonomy:supervised` (default) | Supervised | Human approves each phase transition |
-| `autonomy:assisted` | Assisted | Human in P+R, autonomous E, human in V+C |
+| `autonomy:assisted` | Assisted | Human in P+R, autonomous E (pausa para o usuário aprovar o bloco detalhado depois de cada gate), human in V+C |
 | `autonomy:autonomous` | Autonomous | All phases run without human intervention |
 | `auto` (alias) | Autonomous | Shorthand for `autonomy:autonomous` |
 
@@ -81,7 +81,7 @@ Parse the `autonomy:X` parameter from the command, or default to `supervised`:
 |-------|-----------|----------|------------|
 | **P** | Socratic brainstorming with human | Socratic brainstorming with human | Auto-generate spec + plan + stories.yaml |
 | **R** | Human reviews | Human reviews | Agents review (escalate on BLOCK) |
-| **E** | Sequential with checkpoints | Autonomous loop (stories.yaml) | Autonomous loop (stories.yaml) |
+| **E** | Sequential with checkpoints | Autonomous loop (stories.yaml) — pausa para o usuário aprovar o bloco detalhado depois de cada gate | Autonomous loop (stories.yaml) |
 | **V** | Human reviews findings | Human reviews findings | Agent reviews (escalate on critical) |
 | **C** | Human confirms PR | Human confirms PR | Auto-create PR with summary |
 

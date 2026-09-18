@@ -603,6 +603,23 @@ Substituir `<MODE>` por `suggest` (opção "Sugerir quando compensar") ou `auto`
 - Se uma unidade for desmarcada, **não emitir** sua seção — ausência continua significando desativado (regras acima).
 - **`orchestrator:`** — **somente** se o Step 2.6 foi respondido (não pulado): se ausente, gerar via `orchestratorBlock(...)` e anexar; se presente, substituir o bloco inteiro preservando as demais seções. Usar `{enabled:false}` quando "Não usar" ou `NEEDS_USER_SCOPE`; usar `{mode:'<MODE>'}` quando habilitado. Se o Step 2.6 foi pulado, **não tocar** na seção `orchestrator:` (ausência continua significando não configurado).
 
+### 3.1 Chaves com padrão (fora da entrevista)
+
+Além das seções acima, `.context/.devflow.yaml` aceita chaves com padrão seguro que a entrevista **não pergunta** — a ausência já é o comportamento correto.
+
+**`planning.depth`** — profundidade dos planos escritos na fase P:
+
+```yaml
+planning:
+  depth: adaptive   # adaptive (padrão) | full
+```
+
+- Bloco ou chave ausente, valor vazio ou `adaptive` → `adaptive` (planos ganham mapa de profundidade, com tarefas em completo/contrato/esboço).
+- `full` → todo plano sai completo, sem mapa nem linhas de profundidade.
+- Qualquer outro valor → cai para `full`, com aviso em stderr (quem escreveu a chave quis mudar o padrão; voltar ao comportamento atual é mais seguro que ignorar o pedido).
+- Leitura só via `node "$CLAUDE_PLUGIN_ROOT/scripts/lib/devflow-config.mjs" read-planning-depth .context/.devflow.yaml` (ADR-011) — nunca grep/regex ad-hoc.
+- **Efeito no AO:** planos com profundidade (`adaptive`) rodam no loop sequencial; para paralelizar no Agent Orchestrator, use `planning.depth: full`.
+
 ### 4. Confirmar e informar
 
 Após gerar o arquivo, mostrar ao usuário:

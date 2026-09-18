@@ -97,7 +97,7 @@ User runs /devflow "add caching layer"
   │   │   ├─ devflow:feature-breakdown (decompose the feature)
   │   │   ├─ superpowers:brainstorming (9-step Socratic design)
   │   │   ├─ devflow:api-design (if API changes needed)
-  │   │   └─ superpowers:writing-plans (create implementation plan)
+  │   │   └─ superpowers:writing-plans (create implementation plan; profundidade por tarefa: completo | contrato | esboço)
   │   │
   │   ├─ R: devflow:prevc-review
   │   │   ├─ devflow:pr-review (review plan as if it were a PR)
