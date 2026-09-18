@@ -155,9 +155,9 @@ phases:
           - "relatório de validação"
 generated: "2026-09-16"
 status: filled
-progress: 56
+progress: 61
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-18T14:05:45.413Z"
+lastUpdated: "2026-09-18T14:32:46.179Z"
 ---
 
 # Profundidade adaptativa dos planos
@@ -194,11 +194,11 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 
 ## Execution History
 
-> Last updated: 2026-09-18T14:05:45.413Z | Progress: 56%
+> Last updated: 2026-09-18T14:32:46.179Z | Progress: 61%
 
 ### phase-3 [DONE]
 - Started: 2026-09-17T00:46:15.212Z
-- Completed: 2026-09-18T14:05:45.295Z
+- Completed: 2026-09-18T14:32:46.179Z
 
 - [x] Step 1: Task 1 — lib e CLI de decisão de profundidade *(2026-09-17T00:55:34.641Z)*
   - Output: scripts/lib/plan-depth.mjs, scripts/plan-depth-decision.mjs, tests/validation/test-plan-depth-decision.mjs, tests/e2e/plan-depth.e2e.test.mjs (commit 21f19d9)
@@ -230,3 +230,6 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 - [x] Step 10: Task 10 — skill autonomous-loop: seleção por profundidade e trava do AO *(2026-09-18T14:05:45.295Z)*
   - Output: skills/autonomous-loop/SKILL.md (trava do AO no Step 1.6, seleção pelas três listas, Step 2.5 idempotente, resultado do gate, desvio de contrato strict, anti-patterns) e chaves no teste de ligação (commits 0ba558f, 0ed397b)
   - Notes: 6 âncoras byte a byte; heredocs validados como JSON e contra o CLI real (count-with-depth 1, to-detail S3, ready-gates S2, ready S4); run-unit 2359, e2e e lint exit 0. Revisão aprovou com 1 importante plan-mandated (Step 2.5 não idempotente entre commit e atualização da story); ruling do controlador corrigiu pelo estado do plano no git e a revisão escopada confirmou os três cenários de retomada. Spec alinhado na seção 7. Menores adiados: 'saída' × 'resultado' no Step 1.6; sem desempate em ready-gates; bloco de motivos de encerramento sem o estado 'só esboço esperando gate'.
+- [x] Step 11: Task 11 — CHANGELOG e verificação final *(2026-09-18T14:32:46.179Z)*
+  - Output: CHANGELOG.md (### Changed — Profundidade adaptativa dos planos, ADR-016) e .context/workflow/handoff-adaptive-plan-depth.md (commits 8b0a4af, 31da891, 9c1a242)
+  - Notes: Cinco casos de verificação verdes: run-unit 2359 (baseline 2259), run-e2e exit 0, run-lint exit 0, plan-depth-check sobre o próprio plano com --require-map --autonomy=supervised --end-of-execution exit 0 e findings [], adr-audit da ADR-016 13/12 PASSED. Revisão: spec ✅; 1 importante (using-devflow fora da lista de skills) e 1 menor corrigidos na rodada 1, com a lista conferida por git diff --stat (8 skills alteradas, 8 citadas). Autorrevisão do implementador pegou erro factual próprio sobre definesSharedContract e corrigiu antes de reportar.
