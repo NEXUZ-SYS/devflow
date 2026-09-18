@@ -155,9 +155,9 @@ phases:
           - "relatório de validação"
 generated: "2026-09-16"
 status: filled
-progress: 44
+progress: 50
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-18T13:36:04.385Z"
+lastUpdated: "2026-09-18T13:47:52.470Z"
 ---
 
 # Profundidade adaptativa dos planos
@@ -194,11 +194,11 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 
 ## Execution History
 
-> Last updated: 2026-09-18T13:36:04.385Z | Progress: 44%
+> Last updated: 2026-09-18T13:47:52.470Z | Progress: 50%
 
 ### phase-3 [DONE]
 - Started: 2026-09-17T00:46:15.212Z
-- Completed: 2026-09-18T13:36:04.291Z
+- Completed: 2026-09-18T13:47:52.470Z
 
 - [x] Step 1: Task 1 — lib e CLI de decisão de profundidade *(2026-09-17T00:55:34.641Z)*
   - Output: scripts/lib/plan-depth.mjs, scripts/plan-depth-decision.mjs, tests/validation/test-plan-depth-decision.mjs, tests/e2e/plan-depth.e2e.test.mjs (commit 21f19d9)
@@ -224,3 +224,6 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 - [x] Step 8: Task 8 — skills de revisão, fluxo, dispatch e config *(2026-09-18T13:36:04.291Z)*
   - Output: skills/prevc-review, prevc-flow, parallel-dispatch, config (§3.1), references/skills-map.md, skills/using-devflow e chave de prevc-review no teste de ligação (commit 49498c9)
   - Notes: run-unit 2359, e2e e lint exit 0; wiring 5/5. Revisão: spec ✅, qualidade aprovada; bloco bash do critério Depth liga PLANO/DEPTH/AUTONOMY/REQUIRE_MAP no mesmo bloco e é consistente com o Step 5.5 do planning; sem AskUserQuestion novo no config; sem invasão de prevc-execution/autonomous-loop. Menor adiado: separador dos níveis com barra no config × pipe nos demais.
+- [x] Step 9: Task 9 — skill prevc-execution: blocos, gate e detalhamento *(2026-09-18T13:47:52.470Z)*
+  - Output: skills/prevc-execution/SKILL.md (plano canônico e blocos, execução em blocos, Depois do gate, desvio de contrato, Minimal Mode, gate da fase E, anti-patterns) e chaves no teste de ligação (commit 3971851)
+  - Notes: run-unit 2359, e2e e lint exit 0; 109 casos de skill + shell de escalação de segurança verdes. Revisão: spec ✅, qualidade aprovada; 8 blocos nas âncoras corretas byte a byte; regra de bloco inequívoca nos três modos (reforçada no ponto de invocação do SDD); ordem aprovação → commit → próximo bloco conforme spec; TDD HARD-GATE, seção B6, referência ao autonomous-loop e 'test-first' intactos. Menor adiado: Step 3a ainda diz 'plan description' onde agora é o bloco.
