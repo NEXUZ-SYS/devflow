@@ -148,7 +148,15 @@ Uma story em esboço não é executada: ela é detalhada, como em "Depois do gat
    node "$CLAUDE_PLUGIN_ROOT/scripts/plan-depth-check.mjs" extract "<caminho do plano>" "<Task id>"
    ```
 
-3. Se a tarefa já não está em esboço (detalhamento interrompido antes da aprovação), vá direto ao item 5.
+3. Se a tarefa já não está em esboço no plano, o detalhamento foi interrompido. Descubra onde:
+
+   ```bash
+   PLANO="<caminho do plano canônico, de plan_task>"
+   git status --porcelain -- "$PLANO"
+   ```
+
+   - Saída não vazia: o commit do item 6 ainda não saiu, então a aprovação também não. Vá ao item 5.
+   - Saída vazia: o plano já está commitado e, como a aprovação vem antes do commit, ela já aconteceu. Vá direto ao item 7 (atualizar a story), sem pedir aprovação nem commitar de novo.
 4. Siga os passos 3 a 5 de "Depois do gate" da `devflow:prevc-execution`: reavalie os três sinais, chame `decide` com `--blocked-by-gate=false` e `--floor=<target_depth da story>`, reescreva a tarefa e a linha do mapa, rode `check` até sair com 0 e faça a revisão curta. Ainda não faça commit.
 5. **Aprovação:**
    - `assisted` → pare e mostre as tarefas detalhadas ao usuário, no formato do relatório do Step 5 com `Reason: detalhamento pós-gate aguardando aprovação`. "continue" aprova; qualquer outra resposta é orientação para refazer o detalhamento.
