@@ -68,9 +68,32 @@ export function readStories(storiesPath) {
  * @param {number} maxRetries
  * @returns {object|null}
  */
-/** Story em esboço (comparando o valor — sempre string vinda do parser — após normalize NFC). */
-function isEsboco(story) {
-  return String(story.depth).normalize("NFC") === "esboço";
+/** Profundidades que podem ser EXECUTADAS. Esboço se detalha, nunca se executa (ADR-016). */
+const EXECUTABLE_DEPTHS = new Set(["completo", "contrato"]);
+
+/**
+ * Story executável quanto à profundidade — allow-list fail-closed.
+ *
+ * Sem a chave `depth`: story legada (plano sem mapa de profundidade) → executável,
+ * preservando o comportamento anterior à profundidade adaptativa.
+ *
+ * Com `depth`: o valor é normalizado e só `completo`/`contrato` liberam execução.
+ * `esboço`, vazio, valor desconhecido ou lixo NÃO executam. A negativa ("é esboço?
+ * pule") deixava passar qualquer coisa que não fosse literalmente "esboço" — e o
+ * `parseStoriesContent` não tira comentário inline, então a forma documentada em
+ * `templates/stories-schema.yaml` (`esboço   # completo | contrato | esboço`)
+ * escapava e a story em esboço era despachada para execução.
+ *
+ * A normalização é escopada a ESTE campo de vocabulário: o corte no primeiro " #"
+ * é seguro aqui porque nenhum dos três valores tem espaço ou cerquilha. Fazer o
+ * mesmo no parser quebraria campos livres (ex.: `acceptance` com `#` entre aspas).
+ */
+function isExecutableDepth(story) {
+  if (!Object.prototype.hasOwnProperty.call(story, "depth")) return true;
+  const raw = String(story.depth).normalize("NFC");
+  const hashAt = raw.indexOf(" #");
+  const value = (hashAt === -1 ? raw : raw.slice(0, hashAt)).trim();
+  return EXECUTABLE_DEPTHS.has(value);
 }
 
 export function getNextStory(stories, maxRetries) {
@@ -90,7 +113,7 @@ export function getNextStory(stories, maxRetries) {
   }
 
   // 1. Recover stories stuck in_progress (session died)
-  const stuck = stories.filter((s) => s.status === "in_progress" && !isEsboco(s));
+  const stuck = stories.filter((s) => s.status === "in_progress" && isExecutableDepth(s));
   if (stuck.length > 0) return stuck.sort(byPriority)[0];
 
   // 2. Retry failed stories (within retry limit from config)
@@ -98,13 +121,13 @@ export function getNextStory(stories, maxRetries) {
     (s) =>
       s.status === "failed" &&
       parseInt(s.attempts || "0", 10) < maxRetries &&
-      !isEsboco(s)
+      isExecutableDepth(s)
   );
   if (retryable.length > 0) return retryable.sort(byPriority)[0];
 
   // 3. Pick next pending story with resolved dependencies
   const pending = stories.filter(
-    (s) => s.status === "pending" && isUnblocked(s) && !isEsboco(s)
+    (s) => s.status === "pending" && isUnblocked(s) && isExecutableDepth(s)
   );
   if (pending.length > 0) return pending.sort(byPriority)[0];
 

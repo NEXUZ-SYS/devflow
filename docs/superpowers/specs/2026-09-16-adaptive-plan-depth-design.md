@@ -556,10 +556,18 @@ planning:
 Em `templates/stories-schema.yaml`:
 
 ```yaml
-    depth: contrato            # completo | contrato | esboço
-    target_depth: completo     # só quando depth é esboço
+    # Sem comentário inline nestes campos: o parser de stories.yaml do runner não
+    # remove comentário, e o valor sairia com o comentário grudado.
+    #   depth        — completo | contrato | esboço
+    #   target_depth — só quando depth é esboço
+    #   strict       — true no contrato consumido por duas ou mais tarefas do plano
+    #   gate         — true na story de uma tarefa com **Gate:**
+    #   acceptance   — de **Aceite:** ou, em esboço, de **Entregável:**
+    #   plan_task    — "<plano canônico>#<Task id>"
+    depth: contrato
+    target_depth: completo
     strict: false
-    gate: false                # true na story de uma tarefa com **Gate:**
+    gate: false
     acceptance: "<de **Aceite:** ou, em esboço, de **Entregável:**>"
     plan_task: "docs/superpowers/plans/2026-09-20-exemplo.md#Task 4"
 ```

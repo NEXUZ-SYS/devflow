@@ -202,6 +202,107 @@ describe("getNextStory", () => {
   });
 });
 
+// ─── getNextStory × profundidade (allow-list fail-closed) ──────────
+//
+// `parseStoriesContent` não tira comentário inline, e o templates/stories-schema.yaml
+// documenta os campos COM comentário inline. Comparar o valor bruto com "esboço"
+// deixava passar `esboço   # completo | contrato | esboço` — a story em esboço era
+// selecionada para EXECUÇÃO, o que o ADR-016 proíbe. A regra virou allow-list:
+// sem a chave `depth` = story legada (executável); com `depth`, só `completo` e
+// `contrato` — normalizados (NFC, corte no primeiro " #", trim).
+
+describe("getNextStory × profundidade", () => {
+  it("não seleciona esboço na forma EXATA do template (comentário inline)", () => {
+    const stories = [
+      {
+        id: "S1",
+        status: "pending",
+        priority: "1",
+        depth: "esboço              # completo | contrato | esboço",
+        blocked_by: "",
+      },
+    ];
+    assert.equal(getNextStory(stories, 2), null);
+  });
+
+  it("não seleciona depth desconhecido (fail-closed)", () => {
+    const stories = [
+      { id: "S1", status: "pending", priority: "1", depth: "lixo", blocked_by: "" },
+      { id: "S2", status: "pending", priority: "2", depth: "", blocked_by: "" },
+    ];
+    assert.equal(getNextStory(stories, 2), null);
+  });
+
+  it("seleciona story sem a chave depth (legada)", () => {
+    const stories = [{ id: "S1", status: "pending", priority: "1", blocked_by: "" }];
+    assert.equal(getNextStory(stories, 2).id, "S1");
+  });
+
+  it("seleciona contrato/completo mesmo com comentário inline", () => {
+    const contrato = [
+      { id: "S1", status: "pending", priority: "1", depth: "contrato   # comentário", blocked_by: "" },
+    ];
+    assert.equal(getNextStory(contrato, 2).id, "S1");
+
+    const completo = [
+      { id: "S1", status: "pending", priority: "1", depth: "completo # nota", blocked_by: "" },
+    ];
+    assert.equal(getNextStory(completo, 2).id, "S1");
+  });
+
+  it("pula esboço também nos ramos in_progress e failed", () => {
+    const stuck = [
+      { id: "S1", status: "in_progress", priority: "1", depth: "esboço  # x", blocked_by: "" },
+      { id: "S2", status: "pending", priority: "2", depth: "contrato", blocked_by: "" },
+    ];
+    assert.equal(getNextStory(stuck, 2).id, "S2");
+
+    const failed = [
+      { id: "S1", status: "failed", attempts: "0", priority: "1", depth: "esboço  # x", blocked_by: "" },
+      { id: "S2", status: "pending", priority: "2", depth: "contrato", blocked_by: "" },
+    ];
+    assert.equal(getNextStory(failed, 2).id, "S2");
+  });
+
+  it("templates/stories-schema.yaml não leva comentário inline nos campos de profundidade", () => {
+    const schema = readFileSync(
+      resolve(import.meta.dirname, "../../templates/stories-schema.yaml"),
+      "utf-8",
+    );
+    const { stories } = parseStoriesContent(schema);
+    const exemplo = stories[0];
+    for (const campo of ["depth", "target_depth", "strict", "gate"]) {
+      assert.ok(
+        !String(exemplo[campo]).includes("#"),
+        `${campo} do template chega ao parser com comentário grudado: "${exemplo[campo]}"`,
+      );
+    }
+    assert.equal(exemplo.depth, "contrato");
+    assert.equal(exemplo.target_depth, "completo");
+    assert.equal(exemplo.gate, "false");
+  });
+
+  it("a forma do template, lida pelo parser real, não é executada", () => {
+    const yaml = [
+      "stories:",
+      '  - id: "S1"',
+      "    priority: 1",
+      "    status: pending",
+      "    depth: esboço              # completo | contrato | esboço",
+      "    blocked_by: []",
+      '  - id: "S2"',
+      "    priority: 2",
+      "    status: pending",
+      "    depth: contrato            # completo | contrato | esboço",
+      "    blocked_by: []",
+      "",
+    ].join("\n");
+    const { stories, maxRetries } = parseStoriesContent(yaml);
+    assert.match(stories[0].depth, /#/, "o parser mantém o comentário inline — premissa do teste");
+    assert.equal(getNextStory(stories, maxRetries).id, "S2");
+  });
+});
+
 // ─── getNextStory edge cases ──────────────────────────────────────
 
 describe("getNextStory edge cases", () => {
