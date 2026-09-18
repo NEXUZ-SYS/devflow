@@ -155,9 +155,9 @@ phases:
           - "relatório de validação"
 generated: "2026-09-16"
 status: filled
-progress: 28
+progress: 33
 scaffoldVersion: "2.0.0"
-lastUpdated: "2026-09-18T12:34:56.525Z"
+lastUpdated: "2026-09-18T12:54:56.238Z"
 ---
 
 # Profundidade adaptativa dos planos
@@ -194,11 +194,11 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 
 ## Execution History
 
-> Last updated: 2026-09-18T12:34:56.525Z | Progress: 28%
+> Last updated: 2026-09-18T12:54:56.238Z | Progress: 33%
 
 ### phase-3 [DONE]
 - Started: 2026-09-17T00:46:15.212Z
-- Completed: 2026-09-18T12:34:56.058Z
+- Completed: 2026-09-18T12:54:56.238Z
 
 - [x] Step 1: Task 1 — lib e CLI de decisão de profundidade *(2026-09-17T00:55:34.641Z)*
   - Output: scripts/lib/plan-depth.mjs, scripts/plan-depth-decision.mjs, tests/validation/test-plan-depth-decision.mjs, tests/e2e/plan-depth.e2e.test.mjs (commit 21f19d9)
@@ -215,3 +215,6 @@ REVISE nas revisões de viabilidade e segurança, com todos os achados incorpora
 - [x] Step 5: Task 5 — planning.depth no parser único *(2026-09-18T12:34:56.058Z)*
   - Output: readPlanningDepth e subcomando read-planning-depth em scripts/lib/devflow-config.mjs; tests/lib/test-devflow-config-planning-depth.mjs e casos E2E (commit 9b16e3c)
   - Notes: 9 casos unit + 3 E2E; run-unit 2324, e2e e lint exit 0; pureza e paridade do parser único verdes (nenhum import novo). Revisão: spec ✅, qualidade aprovada; revisor conferiu no CLI em execução: aspas malformadas caem em full com aviso, depth de outro bloco não vaza, arquivo ausente devolve adaptive. Menor adiado: trim redundante no valor já trimado.
+- [x] Step 6: Task 6 — stories com profundidade: ondas, dispatch e runner *(2026-09-18T12:54:56.238Z)*
+  - Output: readyStories sem esboço/gate, readyGates, storiesToDetail e validateStoriesDepth em orchestrator-waves.mjs; countWithDepth e CLIs ready/ready-gates/to-detail/count-with-depth em orchestrator-dispatch.mjs; getNextStory ignora esboço em runner-lib.mjs (commit 78cbbbf)
+  - Notes: 90 casos focados; run-unit 2352, e2e e lint exit 0. Revisão: spec ✅, qualidade aprovada; revisor verificou ao vivo gate:'true', gate:1, depth null/''/'Esboço' e esboço em NFD (todos falham fechado), ids por Set (toString não colide), legado byte-idêntico, CLI com exit 2 em subcomando desconhecido e guard por realpath (corrige bug pré-existente do symlink). Menor adiado: payload não-objeto (ex.: null) vira TypeError cru no stderr, sem erro de domínio.
