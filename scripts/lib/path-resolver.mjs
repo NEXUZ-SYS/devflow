@@ -11,7 +11,8 @@
 // All scripts that scan ADRs (adr-update-index, adr-audit, adr-evolve) and
 // hooks/session-start MUST use this helper instead of hardcoded paths.
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { contextPaths, resolveReadPaths } from "./context-paths.mjs";
 
 export function resolveAdrPath(projectRoot) {
@@ -30,7 +31,13 @@ export function resolveAdrPath(projectRoot) {
 // de ADR (canonical primeiro). Consumido por skills sem `node -e` (SI-1).
 // Subcomando ausente ou desconhecido sai com 2 (fail-closed: um digitado errado
 // não pode virar silêncio + exit 0, que esconderia o subcomando inexistente).
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Detecção de execução direta robusta a symlink e a espaço no caminho
+// (comparar via file:// bruto falha nos dois casos, e a falha é SILENCIOSA:
+// o CLI simplesmente não roda e sai com 0).
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+) {
   const [cmd] = process.argv.slice(2);
   if (cmd === "adr-globs") {
     const { readPaths } = resolveAdrPath(process.cwd());

@@ -118,6 +118,38 @@ test("orchestrator-dispatch: detecção de execução direta via realpath (symli
   assert.equal(result.status, 2);
 });
 
+// Mesmo guard do orchestrator-dispatch: comparar `file://${process.argv[1]}` com
+// import.meta.url falha com symlink (e com caractere que o pathToFileURL escapa),
+// e a falha é SILENCIOSA — o CLI simplesmente não roda e sai com 0.
+test("path-resolver: detecção de execução direta via realpath (symlink)", () => {
+  const root = mkdtempSync(join(tmpdir(), "cli-path-resolver-symlink-"));
+  const link = join(root, "path-resolver.mjs");
+  symlinkSync(join(LIB, "path-resolver.mjs"), link);
+
+  const bogus = spawnSync("node", [link, "bogus"], { encoding: "utf8", cwd: root });
+  assert.equal(bogus.status, 2, `subcomando falso via symlink deveria sair com 2 (saiu com ${bogus.status})`);
+
+  const ok = spawnSync("node", [link, "adr-globs"], { encoding: "utf8", cwd: root });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /adrs\/\*\.md/, "adr-globs via symlink não produziu saída");
+});
+
+test("devflow-config: detecção de execução direta via realpath (symlink)", () => {
+  const root = mkdtempSync(join(tmpdir(), "cli-devflow-config-symlink-"));
+  const link = join(root, "devflow-config.mjs");
+  symlinkSync(join(LIB, "devflow-config.mjs"), link);
+
+  const bogus = spawnSync("node", [link, "bogus"], { encoding: "utf8", cwd: root });
+  assert.equal(bogus.status, 2, `subcomando falso via symlink deveria sair com 2 (saiu com ${bogus.status})`);
+
+  const ok = spawnSync("node", [link, "read-planning-depth", join(root, "ausente.yaml")], {
+    encoding: "utf8",
+    cwd: root,
+  });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout.trim(), "adaptive", "read-planning-depth via symlink não produziu saída");
+});
+
 test("orchestrator-dispatch: erros de execução saem com exit 1", () => {
   const invalidDepth = runRaw(
     "orchestrator-dispatch.mjs",

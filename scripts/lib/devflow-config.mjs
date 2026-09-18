@@ -9,7 +9,8 @@
 //   node scripts/lib/devflow-config.mjs read-planning-depth <path>  → adaptive | full
 // Qualquer erro de leitura/parse/arquivo-grande imprime o fallback seguro.
 
-import { readFileSync, statSync, existsSync } from "node:fs";
+import { readFileSync, statSync, existsSync, realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { parseYaml } from "./frontmatter.mjs";
 
 const MAX_BYTES = 256 * 1024; // cap anti-ReDoS / arquivo absurdo → fallback
@@ -267,7 +268,13 @@ function main(argv) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Detecção de execução direta robusta a symlink e a espaço no caminho
+// (comparar via file:// bruto falha nos dois casos, e a falha é SILENCIOSA:
+// o CLI simplesmente não roda e sai com 0).
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+) {
   main(process.argv.slice(2));
 }
 
