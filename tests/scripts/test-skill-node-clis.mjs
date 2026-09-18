@@ -81,6 +81,34 @@ test("orchestrator-dispatch: count-with-depth via stdin", () => {
   assert.equal(bad.status, 1);
 });
 
+// `stories` ausente/null/não-lista virava [] no normalizeStories e count-with-depth
+// devolvia 0 — a trava do AO (Step 1.6 do autonomous-loop) liberava o modo paralelo
+// para um plano COM profundidade, proibido pelo ADR-016. O array nu (contrato do
+// independent-count) é o erro de digitação mais provável e o pior caso.
+test("orchestrator-dispatch: payload sem lista de stories sai com erro (fail-closed)", () => {
+  const malformed = [
+    ["ausente", "{}"],
+    ["null", '{"stories": null}'],
+    ["objeto", '{"stories": {}}'],
+    ["string", '{"stories": "S1"}'],
+    ["array nu", '[{"id":"S1","depth":"esboço","gate":false,"blocked_by":[]}]'],
+  ];
+  for (const sub of ["count-with-depth", "ready", "ready-gates", "to-detail"]) {
+    for (const [nome, input] of malformed) {
+      const r = runRaw("orchestrator-dispatch.mjs", [sub], input);
+      assert.notEqual(r.status, 0, `${sub} com stories ${nome} deveria falhar (saiu com 0: "${r.stdout}")`);
+      assert.notEqual(r.stderr.trim(), "", `${sub} com stories ${nome} deveria escrever em stderr`);
+    }
+  }
+});
+
+test("orchestrator-dispatch: independent-count continua aceitando array nu", () => {
+  const out = run("orchestrator-dispatch.mjs", ["independent-count"], {
+    input: '[{"id":"S1","blocked_by":[]}]',
+  }).trim();
+  assert.equal(out, "1");
+});
+
 test("orchestrator-dispatch: detecção de execução direta via realpath (symlink)", () => {
   const root = mkdtempSync(join(tmpdir(), "cli-dispatch-symlink-"));
   const link = join(root, "orchestrator-dispatch.mjs");

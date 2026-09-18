@@ -88,6 +88,17 @@ function runCli() {
   if (cmd === "ready" || cmd === "ready-gates" || cmd === "to-detail" || cmd === "count-with-depth") {
     const payload = readPayloadOrExit();
     try {
+      // Fail-closed ANTES do normalizeStories (que trata ausente/null/não-lista como []):
+      // `count-with-depth` devolvendo 0 por payload malformado faria a trava do AO
+      // (Step 1.6 do autonomous-loop) liberar o modo paralelo para um plano COM
+      // profundidade — proibido pelo ADR-016. O array nu é contrato só do
+      // `independent-count`, e aqui é o erro de digitação mais provável.
+      if (!payload || typeof payload !== "object" || !Array.isArray(payload.stories)) {
+        throw new Error(
+          `${cmd}: payload inválido — esperado {"stories": [...]} ` +
+            `(array nu de stories é contrato só do independent-count)`
+        );
+      }
       const stories = normalizeStories(payload.stories);
       const doneIds = payload.doneIds || [];
       const inFlightIds = payload.inFlightIds || [];
