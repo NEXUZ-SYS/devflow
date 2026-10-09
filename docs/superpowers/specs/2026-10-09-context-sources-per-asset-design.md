@@ -1,6 +1,6 @@
 # Fontes de contexto por escopo, importadas por asset para o motor do DevFlow — Design
 
-**Data:** 2026-10-09 · **Revisão 2** (mesmo dia)
+**Data:** 2026-10-09 · **Revisão 3** (mesmo dia)
 **Workflow PREVC:** `context-engineering-nxz` · **Escala:** LARGE · **Autonomia:** autonomous
 **Status:** aprovado em modo autônomo. As decisões que caberiam ao operador estão em §9 como
 premissas, para revisão no PR.
@@ -11,6 +11,13 @@ premissas, para revisão no PR.
 > dotcontext e já exporta para o Claude Code. O operador pediu que o motor existente prevaleça,
 > sem duplicação. Na revisão 2 o importador **só escreve no `.context/`**, no formato de cada
 > motor, e a entrega para o Claude Code continua com quem já a faz.
+>
+> **Revisão 3.** A comparação 1 a 1 das 23 regras normativas do DDC com os standards do DevFlow
+> (Apêndice A, `2026-10-09-context-sources-ddc-vs-standards.md`) mostrou que "std existente →
+> não tocar" estava errado: há conflitos de doutrina (envelope de erro, IDs, idioma do Zod) e o
+> doc DDC deixado como knowledge on-demand praticamente não chega à sessão. A decisão passa a
+> ser **por regra** (§7.5) e confirmada pelo operador. A análise dos canais de contexto da sessão
+> (§7.8) acrescentou pré-requisitos de segurança e de orçamento.
 
 ---
 
@@ -180,16 +187,23 @@ O frontmatter `devflow:` (em bloco, não inline) vence tudo. `MEMORY.md`, `VERSI
 | `**/{MEMORY,VERSIONS,README}.md`, `engineering/decisions/**` | `none` | — |
 | `business/{vision,glossary,compliance}`, `product/{vision,tone-of-voice,design-system,persona}` | `knowledge` | `activation: always` |
 | `{business,product,operations}/**` restantes | `knowledge` | `activation: on-demand` |
-| `engineering/rules/*` sempre-ativas do builder | `standard` | `standard: std-<concern>`, `applyTo: ["**/*"]` |
-| `engineering/rules/{development,documentation,performance,accessibility,state-management,caching,internationalization,governance}` | `standard` | `applyTo` = globs do builder |
-| `engineering/rules/code-review` | `standard` | `standard: std-code-review` |
-| `engineering/practices/ai-friendly-code`, `contracts/schemas`, `processes/{git,commits,environments}` | `standard` | id explícito |
+| `engineering/rules/*` | `standard` | `standard`, `mode` e `applyTo` por regra (Apêndice A) |
+| `engineering/practices/ai-friendly-code`, `contracts/schemas`, `processes/{commits,environments}` | `standard` | idem |
+| `engineering/processes/git` | `skill` | o DevFlow governa git por `.devflow.yaml` + skill `git-strategy` (A.1 #21) |
 | `engineering/{architecture,practices,contracts,processes,stacks}/**` restantes | `skill` | — |
 
 O `standard:` de cada regra é **explícito** no mapa (não fuzzy): `validation` →
 `std-runtime-validation`, `testing` → `std-test-discipline`, `api-design` →
-`std-api-conventions`, `observability` → `std-observability`, `commits` → `std-commit-hygiene`
-etc. Regra sem `standard:` usa `std-<basename>`.
+`std-api-conventions`, `development` → `std-typescript-strict`, `commits` →
+`std-commit-hygiene` etc. Regra sem `standard:` usa `std-<basename>`. Cada entrada de regra
+carrega também `mode` (`manter` | `substituir-corpo` | `mesclar` | `criar`), com os valores do
+Apêndice A **depois de confirmados pelo operador**; até lá o default é `mesclar` (não escreve
+std, só reporta).
+
+`applyTo` de regra com escopo de arquivo vem, em ordem: do `paths:` do digest da fonte; do mapa;
+do `applyTo` do std existente. (Os digests do repositório de referência têm globs diferentes do
+briefing do construtor em `caching`, `governance`, `internationalization` e
+`state-management` — o digest é o que vale.)
 
 ### 7.5 Importação por asset
 
@@ -197,20 +211,40 @@ etc. Regra sem `standard:` usa `std-<basename>`.
 (`type: knowledge`, `layer`, `name`, `description`, `activation`, `owner`, `version`) seguido do
 corpo do doc. `layer` = primeiro segmento (`business`/`product`/`operations`/`engineering`);
 `name` = `<layer>-<basename>` (ex.: `business-vision`, igual aos ids da taxonomia de knowledge);
-`owner` = curador da camada. Knowledge `always` com corpo acima de 6.000 caracteres entra como
-`on-demand` e o relatório marca `needs-digest` (teto da ADR-015 para o que o hook injeta).
+`owner` = curador da camada (orçamento de `always` mais abaixo).
 
-**standard** → depende de o std já existir:
-- **Std existe** (default do plugin, de perfil, ou arquivo de projeto que não é do importador):
-  **não cria nem altera std** — o enforcement existente fica intacto (ADR-015). O doc completo
-  entra como knowledge `engineering`, `on-demand`, `name` derivado do caminho (ex.: `engineering-rules-security`), com
-  `relatedStandards: [std-…]`. O relatório marca `covered-by-standard`.
-- **Std não existe:** cria `.context/engineering/standards/std-<id>.md` com `id`,
-  `description`, `version: 1.0.0`, `source: context-<scope>`, `applyTo`,
-  `activation` (`always` com `applyTo: ["**/*"]`; senão `on-demand`), `relatedAdrs: []`,
-  `weakStandardWarning: true`. Corpo: digest da fonte (`.claude/rules/<basename>.md` do repo)
-  ou o doc, se couber em 6.000 caracteres. Sem digest e acima disso: vira knowledge
-  `engineering` on-demand e o relatório marca `needs-digest`.
+**standard** → em todos os modos, o doc DDC completo entra como knowledge `engineering`,
+`on-demand`, `name` derivado do caminho (ex.: `engineering-rules-security`), com
+`relatedStandards: [std-…]`. O que muda por modo é o std:
+
+| Modo | Std existe | Std não existe |
+|---|---|---|
+| `manter` | intocado | igual a `criar` |
+| `substituir-corpo` | o **corpo** do std do projeto passa a ser o digest DDC, entre marcadores `devflow:imported`; o frontmatter (`enforcement`, `level`, `rules`, `applyTo`, `source`) fica **byte a byte** | igual a `criar` |
+| `mesclar` | intocado; relatório marca `needs-merge` para o curador `engineering-context` escrever o corpo unificado | igual a `criar` |
+| `criar` | intocado (std existente nunca é sobrescrito por este modo) | cria `.context/engineering/standards/std-<id>.md` |
+
+Regras de segurança do `substituir-corpo`:
+- Só age sobre std que **já é arquivo do projeto** (default materializado pela ADR-007 ou std de
+  projeto). Std que só existe no bundle do plugin → não escreve; relatório marca
+  `materialize-first`. O importador **nunca** cria arquivo em `machine/` nem mexe em linter: o
+  gate da ADR-015 trata `machine/` novo como violação da catraca.
+- Como só o corpo muda, o enforcement efetivo não enfraquece (o guard da ADR-015 só pede
+  confirmação humana para mudança de nível, regra, `applyTo`, `source`, `linter` etc.). Os
+  linters dos stds em conflito barram padrões que o DDC também proíbe (Apêndice A, método).
+- O sync de standards da ADR-007 passa a ver esse std como `edited` e o preserva — esperado e
+  reportado. Reverter = remover o bloco `devflow:imported`.
+
+`criar` grava `id`, `description`, `version: 1.0.0`, `source: context-<scope>`, `applyTo`,
+`activation` (`always` com `applyTo: ["**/*"]`; senão `on-demand`), `relatedAdrs: []`,
+`weakStandardWarning: true`. Corpo: digest da fonte (`.claude/rules/<basename>.md` do repo)
+ou o doc, se couber em 6.000 caracteres; senão só o knowledge e `needs-digest`.
+
+**Por que o conteúdo da regra precisa estar no std, não só no knowledge.** O knowledge
+`on-demand` só chega a uma edição quando o caminho editado contém a camada ou o nome do doc
+(`knowledge-ondemand.mjs`); `engineering-rules-security` praticamente nunca casa. O que chega à
+edição é o resumo do std aplicável (`pre-edit-context.mjs`). Deixar a doutrina DDC só como
+knowledge significa a sessão seguir a doutrina do std default — inclusive nos conflitos.
 
 **skill** → `.context/skills/<slug>/SKILL.md` no formato do dotcontext: frontmatter `name`,
 `description` (entre aspas, ≤ 250 caracteres; vem do digest da fonte, do `description` do doc
@@ -230,6 +264,11 @@ o do doc; um digest da `company` nunca reveste um doc que o `team` sobrescreveu.
 **Ponteiros.** No corpo importado, `<path da fonte>/` (ex.: `@.contexts/`) vira `.context/`.
 Todo arquivo gerado leva `<!-- devflow:imported scope=<escopo> doc=<caminho> -->` logo após o
 frontmatter.
+
+**Orçamento de knowledge `always`.** Corpo ≤ 2.000 caracteres (os sete docs `always` do
+repositório de referência têm 0,8–1,1 KB). Acima disso entra como `on-demand` + `needs-digest`.
+O campo de normas onde eles chegam tem teto de 9.000 e já está perto disso em projetos com
+muitos std/ADR (§7.8).
 
 ### 7.6 Procedência e idempotência
 
@@ -267,28 +306,54 @@ seguida, pedem ao dotcontext o export das skills
 (`sync({ action: "exportSkills", preset: "claude", force: true })`) — o mesmo motor que a fase C
 já usa.
 
-### 7.8 Unidades
+### 7.8 Segurança do contexto da sessão
+
+Como cada asset chega ao modelo, medido neste repositório em 2026-10-09:
+
+| Canal | O que leva | Teto / moldura | Medido | Risco com a importação | Ajuste |
+|---|---|---|---|---|---|
+| SessionStart principal | `<KNOWLEDGE_INDEX>` (uma linha `[layer] name — description` por doc), índice de std/stack, estado do PREVC | **nenhum teto**; índice de knowledge **sem moldura** e com `description` crua | **28.342** caracteres (acima de 10 mil o modelo vê só uma prévia de 2 KB) | cada doc importado soma uma linha; a `description` vem da fonte e entra sem moldura, como se fosse do plugin | **pré-requisito:** `print-knowledge-index` passa cada campo por `inlineSafe` (sem `<`/`>`, controle, bidi; ≤ 200) e o bloco ganha teto (2.500 caracteres, com "+N docs omitidos — ver `.context/`"); o importador grava `description` já limpa |
+| SessionStart normas (`session-start-norms`) | stds block/review, guardrails de ADR, knowledge `always` | 9.000, moldura com nonce + `sanitizeSnippet`, ponteiro "leia …" quando não cabe | **8.696** de 9.000 | knowledge `always` vem por último: em projeto cheio vira ponteiro | orçamento de 2.000 por doc `always` (§7.5); o relatório avisa quando o campo já passa de 80% |
+| PreToolUse (edição) | resumo dos stds aplicáveis + knowledge on-demand do arquivo | 9.000, emoldurado | — | knowledge de regra quase nunca casa | regra relevante vai no std (`substituir-corpo`/`mesclar`) |
+| Skills nativas (`.claude/skills`, export do dotcontext) | `name` + `description` de **toda** skill em toda sessão; corpo quando invocada | sem moldura do DevFlow (canal nativo); confiança de instrução, como `CLAUDE.md` | — | ~35 skills importadas ≈ até 8,7 KB de descrições; o export do dotcontext escreve `description:` **sem aspas** — `: ` ou indicador YAML no início quebra o frontmatter | `safeDescription` também troca `: ` por ` — ` e remove indicador YAML inicial; total de descrições importadas ≤ 8.000 caracteres (regra do construtor DDC), excedente reportado; `@` fora de `.context/` neutralizado (§7.5) |
+| Assets do plugin (`assets/standards`, `assets/context/asset-map.yaml`) | defaults live-loaded em todo projeto | revisados no PR do DevFlow; corpos de std passam pela mesma moldura dos canais de hook | — | atualizar o `asset-map` no plugin muda a classificação em todos os clientes | a procedência trata: intocado atualiza, editado e órfão são preservados e reportados |
+
+**Fronteira de confiança.** Skill nativa e `CLAUDE.md` são instrução de primeira classe para o
+Claude Code: o conteúdo de uma fonte de contexto passa a ter a mesma confiança que um arquivo
+versionado no projeto. Por isso: só o operador configura fontes (no `.devflow.yaml` versionado ou
+no próprio HOME); `ref` fixo + lock com SHA; o diff do sync aparece no PR; nada é executado. A
+moldura de dado não-confiável continua valendo nos canais de hook (normas e edição).
+
+### 7.9 Unidades
 
 | Arquivo | Responsabilidade |
 |---|---|
 | `scripts/lib/devflow-config.mjs` | `readContextSources(src)` no parser único |
 | `scripts/lib/context-sources.mjs` | validar fonte, config do usuário, git sem checkout, árvore local, lock |
 | `scripts/lib/context-merge.mjs` | docs/digests/mapa por camada; mescla por precedência; `user` aditivo |
-| `scripts/lib/context-assets.mjs` | parse do mapa, classificação, nomes de skill |
-| `scripts/lib/context-import.mjs` | render knowledge/std/skill, plano de importação, aplicação com procedência, exclude do git |
+| `scripts/lib/context-assets.mjs` | parse do mapa (com `mode`), classificação, nomes de skill |
+| `scripts/lib/context-import.mjs` | render knowledge/std/skill, modos de std, plano de importação, procedência, exclude do git, orçamentos |
+| `scripts/lib/print-knowledge-index.mjs` | **pré-requisito:** campos com `inlineSafe` e teto do bloco |
 | `scripts/devflow-context.mjs` | CLI |
-| `assets/context/asset-map.yaml` | classificação default |
+| `assets/context/asset-map.yaml` | classificação default, com `mode` por regra |
 
 ## 8. Testes (TDD)
 
 - **Unit:** validação de fonte; leitura do bloco `context:`; mesclagem e precedência (`user`
   aditivo); classificação (frontmatter > mapa da fonte > default > none); nomes e colisões;
   render de knowledge/std/skill (frontmatter de cada motor, reescrita de ponteiro, orçamento →
-  `needs-digest`, digest da fonte); std existente → knowledge `covered-by-standard`; procedência
+  `needs-digest`, digest da fonte); modos de std (`manter` não toca; `substituir-corpo` troca só o
+  corpo e preserva o frontmatter byte a byte; `substituir-corpo` sem std no projeto →
+  `materialize-first` e nada escrito; `mesclar` → `needs-merge` e nada escrito; `criar` nunca
+  sobrescreve); `description` com `: `, aspas, `<`/`>` e controle sai limpa e sobrevive ao
+  frontmatter portátil do dotcontext (escrito sem aspas); teto de descrições de skill; orçamento
+  de knowledge `always` (2.000); procedência
   (`added`/`current`/`updated`/`edited`/`unowned`/`orphan`/`pruned`/`refused`); bloco no
   `.git/info/exclude`.
 - **Integração com os motores:** o doc importado aparece em `loadKnowledgeIndex`; o std criado
-  aparece em `loadStandardsMerged` e o default coberto continua com linter; a skill é
+  aparece em `loadStandardsMerged`; o std com `substituir-corpo` mantém `enforcement.linter` e
+  nível, e o `pre-edit-context` entrega o corpo DDC na edição; `<KNOWLEDGE_INDEX>` com
+  `description` hostil sai sanitizado e dentro do teto; a skill é
   descoberta como `.context/skills/<slug>/SKILL.md` e o frontmatter passa pelo parser de skill
   do dotcontext (lido como texto: `name`, `description`).
 - **E2E (git real em tmpdir):** fontes `company` e `team` com árvore DDC sintética + fonte
@@ -307,8 +372,8 @@ já usa.
 2. "Por asset" = classificar cada doc no asset do motor existente (knowledge, Standard, skill
    do dotcontext), com a heurística do `ddc-builder`.
 3. "Motor do DevFlow prevalece" = o importador só escreve no `.context/`; `.claude/` e
-   `CLAUDE.md` são do export do dotcontext; regra vira Standard e nunca enfraquece um std
-   existente.
+   `CLAUDE.md` são do export do dotcontext; regra vira Standard, o modo de cada regra é
+   confirmado pelo operador (Apêndice A) e nenhum modo enfraquece enforcement.
 4. "Definir como padrão" = o layout DDC e a classificação viram o default do DevFlow; trocar o
    conteúdo default do plugin fica para a próxima entrega.
 5. O repositório de referência é privado: nenhum nome, URL ou conteúdo dele entra no DevFlow.
@@ -322,7 +387,11 @@ já usa.
 3. **Orçamento do SessionStart** (spec de 2026-10-08).
 4. **Agents:** skills importadas pré-carregadas nos agents do dotcontext.
 5. **Decisões:** ADRs MADR das fontes no mecanismo de ADR.
-6. **Curador de digest:** fluxo para o `engineering-context` escrever os `needs-digest`.
+6. **Curador de digest e de merge:** fluxo para o `engineering-context` escrever os
+   `needs-digest` e os `needs-merge`.
+7. **Conflitos do Apêndice A no conteúdo default do plugin:** depois de decidida a doutrina
+   (envelope de erro, IDs, idioma do Zod, logger, payload de evento), corrigir também os
+   `assets/standards/std-*.md` default, para clientes sem fonte DDC.
 
 ## 11. ADR
 
@@ -336,13 +405,22 @@ explícitas de guardrails da 006:
   skills em `.context/skills/` **no formato do dotcontext**, para o dotcontext gerenciar e
   exportar; nunca sobrescreve skill que não importou.
 
+A ADR-018 também registra: o modo `substituir-corpo` como única via de uma fonte alterar um std
+existente (só o corpo, nunca o frontmatter de enforcement, nunca `machine/`), e a fronteira de
+confiança de §7.8.
+
 ## 12. Riscos
 
 - **Fonte comprometida vira contexto.** Mitigação: só o operador configura fontes; `ref` fixo +
-  lock com SHA; nada é executado; o export do dotcontext reduz o frontmatter da skill; std nunca
-  substitui std existente; o diff do sync aparece no PR do projeto.
+  lock com SHA; nada é executado; o export do dotcontext reduz o frontmatter da skill; std
+  existente só muda de corpo e por decisão confirmada; o diff do sync aparece no PR do projeto.
+- **Doutrina dupla durante a transição.** Enquanto uma regra estiver em `mesclar`, a sessão
+  segue o std default, inclusive nos pontos de conflito. Mitigação: o relatório lista os
+  `needs-merge`; os conflitos do Apêndice A devem ser decididos antes de ligar o sync num
+  projeto.
 - **`exportSkills` com `force`** sobrescreve `.claude/skills/<slug>` editado à mão. Mitigação: a
   skill de sync usa `force` só para slugs que o importador gerou (lista do relatório).
-- **Knowledge `always` cresce o SessionStart.** Mitigação: só sete docs curtos são `always` por
-  padrão; o orçamento do SessionStart tem spec própria.
+- **Knowledge `always` cresce o SessionStart.** Mitigação: orçamento de 2.000 por doc, canal de
+  normas com teto e ponteiro, teto novo no `<KNOWLEDGE_INDEX>`; o orçamento do campo principal
+  tem spec própria.
 - **omp/OpenCode:** consomem `.context/` pelo mesmo motor; nada muda para eles.
