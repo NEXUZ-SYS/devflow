@@ -1,7 +1,11 @@
 # Apêndice A — Regras do DDC × Standards do DevFlow (comparação 1 a 1)
 
 **Data:** 2026-10-09 · Apêndice de `2026-10-09-context-sources-per-asset-design.md` (§7.5)
-**Status:** proposta de decisão por regra, **aguardando confirmação do operador** linha a linha.
+**Status (revisão 4 da spec):** o operador decidiu que o DDC é a fonte de verdade e que as regras
+DDC viram o default do plugin. A coluna **"Ação proposta" está obsoleta**: em todas as linhas o
+texto do DDC vence, os itens "Só DevFlow" sem conflito entram como `### Complemento DevFlow` e os
+itens em **Conflito** saem do DevFlow. Este apêndice segue como a lista desses complementos e
+conflitos.
 
 ## Método
 

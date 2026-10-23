@@ -2,8 +2,9 @@
 
 **Data:** 2026-10-09 · Apêndice de `2026-10-09-context-sources-per-asset-design.md`
 **Base:** Apêndice A (`2026-10-09-context-sources-ddc-vs-standards.md`).
-**Status:** proposta. Nenhum arquivo foi gerado; os blocos abaixo mostram o que **seria** escrito
-no projeto-cliente.
+**Status: OBSOLETO na revisão 4 da spec.** Os modos `substituir-corpo`, `mesclar`, `manter` e
+`criar` deixaram de existir: o DDC é o default do plugin e o texto das regras chega pelo
+`.claude/rules/` nativo (spec §7.1–7.2). Mantido só como registro da revisão 3.
 
 Os trechos de corpo são ilustrativos: mostram as linhas que mudam (principalmente as de conflito),
 não o texto inteiro. Caminhos são do projeto-cliente.
