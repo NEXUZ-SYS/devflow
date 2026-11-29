@@ -93,7 +93,7 @@ phases:
     required_artifacts:
       - validation-summary
     summary: "Sinais unit, integration, e2e e lint observados no ledger pelo verify-run (ADR-013). Verificação real: sessão com o mod ativo atravessando P→E (uma troca de modelo da sessão, subagente no modelo roteado, teto respeitado) e sessão sem o mod (fallback clássico pelo meta.json), com model-route report sobre as duas."
-lastUpdated: "2026-10-09T03:16:44.728Z"
+lastUpdated: "2026-10-09T03:16:44.836Z"
 ---
 
 # Roteamento de modelos do DevFlow — Plano (dotcontext tracking)
@@ -120,7 +120,7 @@ Reduzir o consumo da cota da assinatura escolhendo modelo e esforço conforme o 
 
 ## Execution History
 
-> Last updated: 2026-10-09T03:16:44.728Z | Progress: 100%
+> Last updated: 2026-10-09T03:16:44.836Z | Progress: 100%
 
 ### phase-2 [DONE]
 - Started: 2026-10-09T01:58:34.711Z

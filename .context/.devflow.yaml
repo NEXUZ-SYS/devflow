@@ -31,3 +31,12 @@ verify:
   lint:        ["bash", "tests/run-lint.sh"]
   standards:   ["devflow-standards", "gate"]
   onTaskComplete: [unit]
+
+# Roteamento de modelos (ADR-017). Só roteia com DEVFLOW_MODEL_ROUTING=1 no ambiente.
+models:
+  enabled: true
+  session: true
+  subagents: true
+  ledger: true
+  midRun:
+    enabled: true
