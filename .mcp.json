@@ -19,10 +19,13 @@
       "type": "http",
       "url": "https://docs-mcp.nexuz.app/mcp"
     },
-
     "odoo": {
       "type": "http",
       "url": "https://skioba-teste.saas.nexuz.app/mcp"
+    },
+    "MCP interno": {
+      "type": "http",
+      "url": "https://www.nexuz.app/mcp"
     }
   }
 }
