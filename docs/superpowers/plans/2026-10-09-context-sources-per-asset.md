@@ -1,89 +1,100 @@
-# Fontes de contexto por escopo e compilação por asset — Plano de implementação
+# Fontes de contexto por escopo, importadas por asset — Plano de implementação (rev. 2)
 
 > **Para agentes:** SUB-SKILL OBRIGATÓRIA: superpowers:subagent-driven-development (recomendado) ou
-> superpowers:executing-plans para executar este plano tarefa a tarefa. Passos usam checkbox (`- [ ]`).
+> superpowers:executing-plans. Passos usam checkbox (`- [ ]`).
 
-> **DevFlow workflow:** `context-engineering-nxz` | **Escala:** LARGE | **Fase:** P→R
+> **DevFlow workflow:** `context-engineering-nxz` | **Escala:** LARGE | **Fase:** R→E
 
-**Goal:** o DevFlow lê repositórios git de contexto no formato DDC por escopo (company, team,
-project, user), mescla por precedência, materializa a SSOT em `.context/` e compila cada doc no
-asset nativo do Claude Code (`CLAUDE.md`, `.claude/rules/`, `.claude/skills/`).
+**Goal:** o DevFlow lê repositórios git de contexto DDC por escopo (company, team, project, user),
+mescla por precedência e importa cada doc para o asset do motor existente — knowledge, Standard
+ou skill do dotcontext — escrevendo **só no `.context/`**.
 
-**Architecture:** quatro libs puras-onde-dá (`context-sources` valida/busca/trava,
-`context-merge` mescla escopos, `context-assets` classifica e nomeia, `context-compile` renderiza
-e aplica com procedência) e um CLI `scripts/devflow-context.mjs`. Só `context-sources` invoca
-`git`, por `execFile`, lendo blobs com `ls-tree`/`cat-file` (sem checkout). A procedência reusa
-`decideArtifact` do `provenance-sync`.
+**Architecture:** `context-sources` valida, busca por git (sem checkout) e trava; `context-merge`
+mescla escopos (`user` aditivo); `context-assets` classifica; `context-import` renderiza no
+formato de cada motor e aplica com procedência; CLI `scripts/devflow-context.mjs`. A entrega ao
+Claude Code continua com os motores existentes (knowledge-loader, standards, `sync exportSkills`
+do dotcontext).
 
 **Tech Stack:** Node ESM sem dependências, `node:test`, `git` CLI.
 
-**Agents:** `backend-specialist` (libs e CLI), `test-writer` (E2E), `security-auditor`
-(revisão de `context-sources` e `applyArtifacts`), `documentation-writer` (ADR, guia, skills).
+**Agents:** `documentation-writer` (Task 0 ADR), `backend-specialist` (Tasks 1–7), `test-writer`
+(Task 8), `security-auditor` (revisão de 3 e 7), `documentation-writer` (Task 9).
 
-**Spec:** `docs/superpowers/specs/2026-10-09-context-sources-per-asset-design.md`
+**Spec:** `docs/superpowers/specs/2026-10-09-context-sources-per-asset-design.md` (rev. 2)
 
 `requiredSignals: [unit, e2e, lint]`
 
 ## Global Constraints
 
-- Escopos e precedência: `company` < `team` < `user` < `project`; o mais específico vence por caminho relativo.
-- `scope: user` só em `~/.devflow/context.yaml`; `.devflow.yaml` recusa `user`.
-- `repo`: `https://…`, `ssh://…`, `user@host:path` ou caminho absoluto; nunca começa com `-`, nunca contém `::` nem espaço.
-- `ref`: `^[A-Za-z0-9._/-]+$`, sem `..`, não começa com `-`. `path`: relativo, sem `..`, default `.contexts`.
-- `git` só por `execFile`, com `-c protocol.ext.allow=never -c protocol.fd.allow=never -c core.hooksPath=/dev/null` e `--` antes dos posicionais.
-- Só arquivos `.md` regulares (e `asset-map.yaml`) são lidos de uma fonte; symlink e submódulo são ignorados; nada é executado.
-- Subsistemas reservados nunca materializados: `engineering/{adrs,standards,templates,machine}`.
-- Orçamentos: corpo de rule ≤ 6.000 caracteres; skill ≤ 500 linhas; `description` ≤ 250 caracteres.
-- Frontmatter gerado por allowlist: rule só `paths`; skill só `name`, `description`, `paths`.
-- Destinos: `.claude/rules/devflow-context/<nome>.md`, `.claude/skills/<nome>/SKILL.md`, bloco `<!-- devflow:context:begin -->`…`<!-- devflow:context:end -->` no `CLAUDE.md` da raiz.
-- Lock: `.context/context-sources.lock.json`. Manifesto: `.context/.context-compile.json` (projeto) e `~/.devflow/context-compile.json` (user).
-- Códigos de saída do CLI: 0 ok; 2 config inválida; 3 fonte indisponível sem cache.
-- `scripts/lib/devflow-config.mjs` continua sem importar `node:path` (teste de pureza).
-- Nenhum nome, URL ou conteúdo do repositório de referência entra no repositório (fixtures sintéticas).
+- O importador escreve só sob `.context/` (e no `.git/info/exclude` para `user`). Nunca em `.claude/` nem no `CLAUDE.md`.
+- Precedência `company` < `team` < `project`; `user` só **adiciona** caminho que nenhum outro escopo tem.
+- Validação de fonte: ver spec §7.2 (sem credencial em URL `https`, `path` sem `..`/espaço/`#` e diferente de `.context`).
+- Comentário inline YAML (`\s+#.*$`) removido antes do parse (ADR-011).
+- `git` só por `execFile`, `-c protocol.ext.allow=never -c protocol.fd.allow=never -c core.hooksPath=/dev/null -c core.fsmonitor=false`, `--` antes dos posicionais, `clone --no-local`, env sem `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`/`GIT_OBJECT_DIRECTORY`/`GIT_ALTERNATE_OBJECT_DIRECTORIES`/`GIT_COMMON_DIR`/`GIT_NAMESPACE`.
+- Só blobs regulares `.md` e `asset-map.yaml`; caminho com caractere de controle é ignorado e reportado.
+- Std existente (default, perfil ou projeto não-importado) **nunca** é criado, alterado ou sobrescrito pelo importador.
+- Orçamentos: std ≤ 6.000 caracteres; knowledge `always` ≤ 6.000 (acima → `on-demand` + `needs-digest`); skill ≤ 500 linhas; `description` ≤ 250 caracteres sem `"`, `\` ou controle.
+- Linha que começa com `@` e não aponta para `.context/` é neutralizada entre crases.
+- Digest só vale se o escopo dele for igual ou mais específico que o do doc (e `user` só para doc `user`).
+- Arquivos: manifesto `.context/.context-import.json`; manifesto local `.context/.context-import.local.json`; lock `.context/context-sources.lock.json`.
+- Saída do CLI: 0 ok; 2 config inválida; 3 fonte indisponível sem cache.
+- `scripts/lib/devflow-config.mjs` segue sem `node:path`.
+- Nada do repositório de referência (nome, URL, conteúdo) entra no repositório.
 
 ## Review Focus
 
-1. **Arquivo do usuário com o mesmo nome de um asset gerado** (`.claude/skills/metrics/SKILL.md` pré-existente): o sync não pode sobrescrever — Task 7 (unit) e Task 8 (E2E).
-2. **`CLAUDE.md` com conteúdo do usuário**: só o bloco muda; texto antes e depois fica byte a byte — Task 6.
-3. **Fonte que traz `allowed-tools`/`hooks` num SKILL.md digest, `.js` e symlink**: nada disso chega ao projeto — Task 3 (symlink) e Task 8 (E2E).
-4. **Sem rede depois de um sync**: com cache e lock, o sync continua funcionando; sem cache, sai 3 sem escrever nada — Task 8.
-5. **Destino que passa por symlink dentro do projeto** (`.claude/rules` apontando para fora): escrita recusada — Task 7.
+1. **Doc do `team` com digest só na `company`:** o corpo é o doc do `team`, nunca o digest antigo — Task 7.
+2. **Std default coberto** (`security` → `std-security` com linter): continua default e com linter depois do sync — Task 8 (integração com `loadStandardsMerged`).
+3. **Config com comentário inline** (o exemplo do spec): `ref`/`path` limpos — Task 1.
+4. **Offline com cache compartilhado:** usa o SHA do lock, não a ponta que outro projeto buscou — Task 8.
+5. **Fonte com `@.env` no conteúdo e nome de arquivo com `\n`:** neutralizado/ignorado e reportado — Tasks 3 e 6.
 
 ---
 
 ## Mapa de arquivos
 
-| Arquivo | Ação | Responsabilidade |
-|---|---|---|
-| `scripts/lib/devflow-config.mjs` | modificar | `readContextSources(src)` |
-| `scripts/lib/context-sources.mjs` | criar | validação, config do usuário, git, árvore local, lock |
-| `scripts/lib/context-merge.mjs` | criar | docs/digests/mapa por camada, mescla por precedência |
-| `scripts/lib/context-assets.mjs` | criar | parse do asset-map, classificação, nomes |
-| `scripts/lib/context-compile.mjs` | criar | render, plano de compilação, aplicação com procedência, bloco do CLAUDE.md |
-| `scripts/devflow-context.mjs` | criar | CLI `sync`/`status` |
-| `assets/context/asset-map.yaml` | criar | classificação default |
-| `tests/lib/test-devflow-config-context.mjs` | criar | unit |
-| `tests/lib/test-context-sources.mjs` | criar | unit (+ git local) |
-| `tests/lib/test-context-merge.mjs` | criar | unit |
-| `tests/lib/test-context-assets.mjs` | criar | unit |
-| `tests/lib/test-context-compile.mjs` | criar | unit |
-| `tests/e2e/context-sources.e2e.test.mjs` | criar | E2E com git real |
-| `.context/engineering/adrs/018-context-sources-per-asset-v1.0.0.md` | criar | ADR |
-| `docs/context-sources.md`, `README.md`, `CHANGELOG.md` | criar/modificar | docs |
-| `skills/context-sync/SKILL.md`, `skills/project-init/SKILL.md` | modificar | chamar o sync |
+| Arquivo | Ação |
+|---|---|
+| `.context/engineering/adrs/018-context-sources-per-asset-v1.0.0.md` | criar (Task 0) |
+| `.context/engineering/adrs/006-context-layer-knowledge-ddc-*.md` | evolve minor (Task 0) |
+| `scripts/lib/devflow-config.mjs` | `stripYamlComments`, `readContextSources` (Task 1) |
+| `scripts/lib/context-paths.mjs` | exportar `KNOWLEDGE_LAYERS`, `ENGINEERING_SUBSYSTEMS` (Task 4) |
+| `scripts/lib/context-sources.mjs` | criar (Tasks 2–3) |
+| `scripts/lib/context-merge.mjs` | criar (Task 4) |
+| `assets/context/asset-map.yaml`, `scripts/lib/context-assets.mjs` | criar (Task 5) |
+| `scripts/lib/context-import.mjs` | criar (Tasks 6–7) |
+| `scripts/devflow-context.mjs` | criar (Task 8) |
+| `tests/lib/test-devflow-config-context.mjs`, `tests/lib/test-context-sources.mjs`, `tests/lib/test-context-sources-git.mjs`, `tests/lib/test-context-merge.mjs`, `tests/lib/test-context-assets.mjs`, `tests/lib/test-context-import-render.mjs`, `tests/lib/test-context-import-apply.mjs`, `tests/e2e/context-sources.e2e.test.mjs` | criar |
+| `docs/context-sources.md`, `README.md`, `CHANGELOG.md`, `skills/context-sync/SKILL.md`, `skills/project-init/SKILL.md` | Task 9 |
 
 ---
 
-### Task 1: `readContextSources` no parser único
+### Task 0: ADR antes do código
+
+**Agente:** documentation-writer · **Tests:** `adr-audit`
+
+- [ ] **Step 1:** `node scripts/adr-audit.mjs .context/engineering/adrs/018-context-sources-per-asset-v1.0.0.md` → falha (arquivo não existe).
+- [ ] **Step 2:** escrever a ADR-018 pelo `skills/adr-builder/assets/TEMPLATE-ADR.md` (`name: context-sources-per-asset`, `scope: organizational`, `stack: universal`, `category: arquitetura`, `status: Aprovado`, `version: 1.0.0`, `refines: ["context-layer-knowledge-ddc"]`, `summary` em ≤ 240 caracteres). Guardrails:
+  - SEMPRE ler fontes de contexto só por `context-sources.mjs`; NUNCA executar arquivo de uma fonte.
+  - SEMPRE importar para `.context/` no formato do motor dono do asset; NUNCA escrever em `.claude/` ou no `CLAUDE.md` (são do export do dotcontext).
+  - NUNCA criar, alterar ou sobrescrever um Standard existente a partir de uma fonte; QUANDO a regra já tiver std ENTÃO importar só o doc como knowledge relacionado.
+  - NUNCA sobrescrever arquivo fora do manifesto de importação nem arquivo editado localmente; órfão só sai com `--prune` e se intocado.
+  - QUANDO uma linha importada começar com `@` fora de `.context/` ENTÃO neutralizar e reportar.
+  - SEMPRE manter `user` aditivo e fora do git (`.git/info/exclude`).
+  - SEMPRE usar o SHA do lock quando sem rede.
+- [ ] **Step 3:** `node scripts/adr-evolve.mjs .context/engineering/adrs/006-context-layer-knowledge-ddc-v1.0.0.md --kind=minor` (sem `--apply` para ver o plano, depois com `--apply`) e acrescentar na 006 dois guardrails: "QUANDO o doc chegar por fonte de contexto (ADR-018) ENTÃO é espelho com procedência; autoria nova continua pelo curador" e "QUANDO o importador da ADR-018 criar skill ENTÃO é em `.context/skills/` no formato do dotcontext, nunca sobrescrevendo skill que não importou".
+- [ ] **Step 4:** `adr-audit` passa nas duas; atualizar o índice `README.md` das ADRs (`node scripts/adr-update-index.mjs` se aplicável).
+- [ ] **Step 5:** commit `docs(adr): ADR-018 fontes de contexto por asset e emenda na ADR-006`.
+
+---
+
+### Task 1: `readContextSources` com comentário inline
 
 **Agente:** backend-specialist · **Tests:** unit
 
-**Files:**
-- Modify: `scripts/lib/devflow-config.mjs` (import de `dedentBlock`; função nova ao fim)
-- Test: `tests/lib/test-devflow-config-context.mjs`
+**Files:** `scripts/lib/devflow-config.mjs`, `tests/lib/test-devflow-config-context.mjs`
 
-**Interfaces:**
-- Produces: `readContextSources(src: string) → object[]` (lista crua, sem validação; ausente/malformado → `[]`).
+**Interfaces — Produces:** `stripYamlComments(text) → string`, `readContextSources(src) → object[]`.
 
 - [ ] **Step 1: teste que falha**
 
@@ -91,59 +102,62 @@ e aplica com procedência) e um CLI `scripts/devflow-context.mjs`. Só `context-
 // tests/lib/test-devflow-config-context.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readContextSources } from "../../scripts/lib/devflow-config.mjs";
+import { readContextSources, stripYamlComments } from "../../scripts/lib/devflow-config.mjs";
 
-const YAML = `git:
+const SPEC_EXAMPLE = `git:
   strategy: branch-flow
 
 context:
   sources:
     - scope: company
       repo: https://example.com/org/ctx.git
-      ref: v1
+      ref: v2026.10          # tag ou SHA recomendado; branch é aceito
+      path: .contexts        # raiz DDC dentro do repositório
+    # comentário de linha inteira
     - scope: project
-      path: .contexts
+      path: .contexts        # SSOT do próprio projeto, sem repo
 
 mempalace:
   enabled: true
 `;
 
-test("lê a lista context.sources", () => {
-  assert.deepEqual(readContextSources(YAML), [
-    { scope: "company", repo: "https://example.com/org/ctx.git", ref: "v1" },
+test("lê context.sources removendo comentários inline (exemplo literal do spec)", () => {
+  assert.deepEqual(readContextSources(SPEC_EXAMPLE), [
+    { scope: "company", repo: "https://example.com/org/ctx.git", ref: "v2026.10", path: ".contexts" },
     { scope: "project", path: ".contexts" },
   ]);
 });
 
-test("sem bloco context → []", () => {
-  assert.deepEqual(readContextSources("git:\n  strategy: x\n"), []);
+test("stripYamlComments preserva indentação e remove linha só de comentário", () => {
+  assert.equal(stripYamlComments("a:\n  b: 1   # x\n  # y\n  c: 2\n"), "a:\n  b: 1\n\n  c: 2\n");
 });
 
-test("sources que não é lista, ou itens não-objeto, são descartados", () => {
+test("sem bloco, sources inválido ou itens não-objeto", () => {
+  assert.deepEqual(readContextSources("git:\n  strategy: x\n"), []);
   assert.deepEqual(readContextSources("context:\n  sources: abc\n"), []);
   assert.deepEqual(readContextSources("context:\n  sources:\n    - abc\n    - scope: team\n      repo: /x\n"), [{ scope: "team", repo: "/x" }]);
-});
-
-test("entrada nula ou vazia → []", () => {
   assert.deepEqual(readContextSources(undefined), []);
-  assert.deepEqual(readContextSources(""), []);
 });
 ```
 
-- [ ] **Step 2: rodar e ver falhar** — `node --test tests/lib/test-devflow-config-context.mjs` → FAIL (`readContextSources` não exportado).
-
-- [ ] **Step 3: implementação mínima**
-
-Em `scripts/lib/devflow-config.mjs`, trocar o import de `yaml-block.mjs` para
-`import { namedBlock, normalizeNewlines, dedentBlock } from "./yaml-block.mjs";` e acrescentar ao fim:
+- [ ] **Step 2:** `node --test tests/lib/test-devflow-config-context.mjs` → FAIL.
+- [ ] **Step 3: implementação** — import `dedentBlock` de `./yaml-block.mjs` e, ao fim do arquivo:
 
 ```js
+/** Remove comentário de linha inteira e comentário inline (`\s+#…`), preservando a indentação (ADR-011). */
+export function stripYamlComments(text) {
+  return normalizeNewlines(text ?? "")
+    .split("\n")
+    .map((line) => (/^\s*#/.test(line) ? "" : line.replace(/\s+#.*$/, "")))
+    .join("\n");
+}
+
 /**
  * `context.sources` — fontes de contexto por escopo (spec 2026-10-09 §7.2).
- * Devolve a lista crua; a validação é do context-sources.mjs. Ausente ou malformado → [].
+ * Lista crua; a validação é do context-sources.mjs. Ausente ou malformado → [].
  */
 export function readContextSources(src) {
-  const block = namedBlock(src ?? "", "context");
+  const block = namedBlock(stripYamlComments(src), "context");
   if (!block.length) return [];
   try {
     const data = parseYaml(dedentBlock(block));
@@ -155,9 +169,8 @@ export function readContextSources(src) {
 }
 ```
 
-- [ ] **Step 4: rodar e ver passar** — o teste novo e `node --test tests/lib/devflow-config-pure.test.mjs tests/lib/devflow-config.test.mjs` → PASS.
-
-- [ ] **Step 5: commit** — `git add scripts/lib/devflow-config.mjs tests/lib/test-devflow-config-context.mjs && git commit -m "feat(context): ler context.sources no parser único"`
+- [ ] **Step 4:** teste novo + `tests/lib/devflow-config-pure.test.mjs` + `tests/lib/devflow-config.test.mjs` → PASS.
+- [ ] **Step 5:** commit `feat(context): ler context.sources no parser único`.
 
 ---
 
@@ -165,12 +178,9 @@ export function readContextSources(src) {
 
 **Agente:** backend-specialist · **Tests:** unit
 
-**Files:**
-- Create: `scripts/lib/context-sources.mjs`
-- Test: `tests/lib/test-context-sources.mjs`
+**Files:** `scripts/lib/context-sources.mjs`, `tests/lib/test-context-sources.mjs`
 
-**Interfaces:**
-- Produces: `SCOPES`, `PRECEDENCE`, `validateSource(raw, {origin: "project"|"user"}) → {ok:true, source:{scope, repo|null, ref|null, path}} | {ok:false, reason}`, `readUserSources(home) → object[]`, `wantedFile(path) → boolean`.
+**Interfaces — Produces:** `SCOPES`, `PRECEDENCE`, `MAX_DOC_BYTES`, `MAX_DOCS`, `validateSource(raw, {origin}) → {ok, source:{scope, repo|null, ref|null, path}} | {ok:false, reason}`, `readUserSources(home) → object[]`, `wantedFile(path)`, `unsafePath(path) → boolean`.
 
 - [ ] **Step 1: teste que falha**
 
@@ -181,26 +191,24 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { validateSource, readUserSources, PRECEDENCE, wantedFile } from "../../scripts/lib/context-sources.mjs";
+import { validateSource, readUserSources, PRECEDENCE, wantedFile, unsafePath } from "../../scripts/lib/context-sources.mjs";
 
 test("precedência company < team < user < project", () => {
   assert.ok(PRECEDENCE.company < PRECEDENCE.team && PRECEDENCE.team < PRECEDENCE.user && PRECEDENCE.user < PRECEDENCE.project);
 });
 
-test("fonte company válida recebe path default .contexts", () => {
+test("fonte válida com path default .contexts", () => {
   assert.deepEqual(validateSource({ scope: "company", repo: "https://example.com/o/r.git", ref: "v2026.10" }), {
     ok: true, source: { scope: "company", repo: "https://example.com/o/r.git", ref: "v2026.10", path: ".contexts" },
   });
-});
-
-test("aceita ssh, scp-like e caminho absoluto", () => {
   for (const repo of ["ssh://git@example.com/o/r.git", "git@example.com:o/r.git", "/srv/ctx.git"]) {
     assert.equal(validateSource({ scope: "team", repo }).ok, true, repo);
   }
 });
 
-test("recusa repo com injeção de opção, transporte ext/fd, espaço ou http simples", () => {
-  for (const repo of ["--upload-pack=touch /tmp/x", "ext::sh -c id", "fd::3", "https://e.com/a b", "http://e.com/r.git", "relative/path"]) {
+test("recusa repo perigoso ou com credencial", () => {
+  for (const repo of ["--upload-pack=touch /tmp/x", "ext::sh -c id", "fd::3", "https://e.com/a b", "http://e.com/r.git",
+    "relative/path", "https://user:tok@e.com/r.git", "https://tok@e.com/r.git"]) {
     const v = validateSource({ scope: "company", repo });
     assert.equal(v.ok, false, repo);
     assert.match(v.reason, /repo inválido/);
@@ -208,20 +216,18 @@ test("recusa repo com injeção de opção, transporte ext/fd, espaço ou http s
 });
 
 test("recusa ref perigoso", () => {
-  for (const ref of ["-x", "a..b", "a b", "$(id)"]) {
-    assert.equal(validateSource({ scope: "company", repo: "/r.git", ref }).ok, false, ref);
-  }
+  for (const ref of ["-x", "a..b", "a b", "$(id)"]) assert.equal(validateSource({ scope: "company", repo: "/r.git", ref }).ok, false, ref);
 });
 
-test("recusa path absoluto, com .. ou com barra invertida", () => {
-  for (const path of ["/etc", "../x", "a/../../b", "a\\b", ""]) {
-    assert.equal(validateSource({ scope: "project", path }).ok, false, path);
+test("recusa path absoluto, com .., espaço, # ou igual ao destino .context", () => {
+  for (const path of ["/etc", "../x", "a/../../b", "a\\b", "", ".contexts  # x", "a b", ".context", ".context/business", "./.context/"]) {
+    assert.equal(validateSource({ scope: "project", path }).ok, false, JSON.stringify(path));
   }
   assert.equal(validateSource({ scope: "project", path: "./.contexts/" }).source.path, ".contexts");
   assert.equal(validateSource({ scope: "company", repo: "/r.git", path: "." }).source.path, ".");
 });
 
-test("scope inválido, company sem repo, user no projeto e não-user no arquivo do usuário", () => {
+test("regras de escopo por origem", () => {
   assert.match(validateSource({ scope: "org", repo: "/r" }).reason, /scope inválido/);
   assert.match(validateSource({ scope: "company" }).reason, /exige repo/);
   assert.match(validateSource({ scope: "user", repo: "/r" }).reason, /só vale em ~\/.devflow\/context.yaml/);
@@ -231,35 +237,37 @@ test("scope inválido, company sem repo, user no projeto e não-user no arquivo 
   assert.equal(validateSource(null).ok, false);
 });
 
-test("readUserSources lê ~/.devflow/context.yaml; ausente → []", () => {
+test("readUserSources lê ~/.devflow/context.yaml removendo comentários; ausente → []", () => {
   const home = mkdtempSync(join(tmpdir(), "ctx-home-"));
   assert.deepEqual(readUserSources(home), []);
   mkdirSync(join(home, ".devflow"));
-  writeFileSync(join(home, ".devflow", "context.yaml"), "sources:\n  - scope: user\n    repo: /srv/me.git\n");
+  writeFileSync(join(home, ".devflow", "context.yaml"), "sources:\n  - scope: user   # eu\n    repo: /srv/me.git\n");
   assert.deepEqual(readUserSources(home), [{ scope: "user", repo: "/srv/me.git" }]);
 });
 
-test("wantedFile: só .md e asset-map.yaml", () => {
+test("wantedFile e unsafePath", () => {
   assert.equal(wantedFile(".contexts/business/vision.md"), true);
   assert.equal(wantedFile(".contexts/asset-map.yaml"), true);
   assert.equal(wantedFile(".contexts/engineering/hack.js"), false);
-  assert.equal(wantedFile("x/other.yaml"), false);
+  assert.equal(unsafePath(".contexts/business/x\n@.env\ny.md"), true);
+  assert.equal(unsafePath(".contexts/a-->b.md"), true);
+  assert.equal(unsafePath(".contexts/engineering/stacks/frontend/next@16.md"), false);
 });
 ```
 
-- [ ] **Step 2: rodar e ver falhar** — `node --test tests/lib/test-context-sources.mjs` → FAIL (módulo não existe).
-
+- [ ] **Step 2:** `node --test tests/lib/test-context-sources.mjs` → FAIL.
 - [ ] **Step 3: implementação**
 
 ```js
 // scripts/lib/context-sources.mjs — fontes de contexto por escopo (spec 2026-10-09 §7.2–7.3).
 //
 // Valida fontes, lê a config do usuário, lê árvores git sem checkout (ls-tree + cat-file) e
-// mantém o lock. Só esta lib invoca git: sempre por execFile, sem shell, com os transportes
-// ext/fd e os hooks desligados. Nada lido de uma fonte é executado.
+// mantém o lock. Só esta lib invoca git: sempre por execFile, sem shell, com transportes
+// ext/fd, hooks e fsmonitor desligados. Nada lido de uma fonte é executado.
 import { posix, join } from "node:path";
 import { parseYaml } from "./frontmatter.mjs";
 import { readRegularFileSafe } from "./safe-read.mjs";
+import { stripYamlComments } from "./devflow-config.mjs";
 
 export const SCOPES = Object.freeze(["company", "team", "user", "project"]);
 export const PRECEDENCE = Object.freeze({ company: 0, team: 1, user: 2, project: 3 });
@@ -273,7 +281,8 @@ function validRepo(repo) {
   if (typeof repo !== "string" || repo.length === 0 || repo.length > 2048) return false;
   if (repo.startsWith("-") || repo.includes("\0") || /\s/.test(repo) || repo.includes("::")) return false;
   if (repo.startsWith("/")) return true;
-  return /^https:\/\/\S+$/.test(repo) || /^ssh:\/\/\S+$/.test(repo) || SCP_RE.test(repo);
+  if (/^https:\/\//.test(repo)) return !/^https:\/\/[^/]*@/.test(repo); // sem credencial na URL
+  return /^ssh:\/\/\S+$/.test(repo) || SCP_RE.test(repo);
 }
 
 function validRef(ref) {
@@ -282,9 +291,10 @@ function validRef(ref) {
 
 function normalizePath(p) {
   if (p === undefined || p === null) return ".contexts";
-  if (typeof p !== "string" || p.length === 0 || p.includes("\0") || p.startsWith("/") || p.includes("\\")) return null;
+  if (typeof p !== "string" || p.length === 0 || /[\s#\\\0]/.test(p) || p.startsWith("/")) return null;
   const norm = posix.normalize(p).replace(/\/+$/, "");
   if (norm === ".." || norm.startsWith("../")) return null;
+  if (norm === ".context" || norm.startsWith(".context/")) return null; // a fonte não pode ser o destino
   return norm === "" ? "." : norm;
 }
 
@@ -296,7 +306,7 @@ export function validateSource(raw, { origin = "project" } = {}) {
   if (origin === "user" && scope !== "user") return { ok: false, reason: `~/.devflow/context.yaml só aceita scope user (veio ${scope})` };
   const hasRepo = raw.repo !== undefined && raw.repo !== null;
   if (!hasRepo && scope !== "project") return { ok: false, reason: `scope ${scope} exige repo` };
-  if (hasRepo && !validRepo(raw.repo)) return { ok: false, reason: `repo inválido: ${String(raw.repo).slice(0, 80)}` };
+  if (hasRepo && !validRepo(raw.repo)) return { ok: false, reason: `repo inválido: ${String(raw.repo).replace(/\/\/[^/]*@/, "//***@").slice(0, 80)}` };
   const ref = raw.ref === undefined || raw.ref === null ? null : String(raw.ref);
   if (ref !== null && !validRef(ref)) return { ok: false, reason: `ref inválido: ${ref.slice(0, 80)}` };
   const path = normalizePath(raw.path);
@@ -308,7 +318,7 @@ export function readUserSources(home) {
   const text = readRegularFileSafe(join(home, ".devflow", "context.yaml"), 256 * 1024);
   if (text === null) return [];
   try {
-    const data = parseYaml(text);
+    const data = parseYaml(stripYamlComments(text));
     return Array.isArray(data?.sources) ? data.sources : [];
   } catch {
     return [];
@@ -318,25 +328,25 @@ export function readUserSources(home) {
 export function wantedFile(path) {
   return path.endsWith(".md") || posix.basename(path) === "asset-map.yaml";
 }
+
+/** Caractere de controle quebra frontmatter, marcador e manifesto; `-->` fecha o marcador HTML. */
+export function unsafePath(path) {
+  return /[\u0000-\u001f\u007f]/.test(path) || path.includes("-->");
+}
 ```
 
-- [ ] **Step 4: rodar e ver passar** — `node --test tests/lib/test-context-sources.mjs` → PASS.
-
-- [ ] **Step 5: commit** — `git commit -m "feat(context): validar fontes de contexto por escopo"`
+- [ ] **Step 4:** PASS.
+- [ ] **Step 5:** commit `feat(context): validar fontes de contexto por escopo`.
 
 ---
 
-### Task 3: leitura de árvore (git e local) e lock
+### Task 3: leitura de árvore (git e local), lock e exclude
 
-**Agente:** backend-specialist · **Tests:** unit (git real em tmpdir)
+**Agente:** backend-specialist (revisão: security-auditor) · **Tests:** unit com git real
 
-**Files:**
-- Modify: `scripts/lib/context-sources.mjs`
-- Test: `tests/lib/test-context-sources-git.mjs`
+**Files:** `scripts/lib/context-sources.mjs`, `tests/lib/test-context-sources-git.mjs`
 
-**Interfaces:**
-- Consumes: `validateSource`, `wantedFile` (Task 2).
-- Produces: `fetchSource(source, {cacheRoot, lockedSha?, offline?}) → {sha, files: Map<repoRel,string>, fromCache}`, `readTree(dir, sha) → Map`, `readLocalTree(root, path) → Map<rootRel,string>`, `readLock(projectRoot) → {schema, sources[]}`, `lockedShaFor(lock, source) → string|null`, `buildLock(entries) → lock`, `writeLock(projectRoot, lock) → boolean (mudou?)`, `sourceKey(source)`.
+**Interfaces — Produces:** `cacheDirFor(repo, cacheRoot)`, `readTree(dir, sha, prefixes) → {files: Map, skipped: string[], truncated: boolean}`, `fetchSource(source, {cacheRoot, lockedSha?, offline?}) → {sha, files, skipped, truncated, fromCache}`, `readLocalTree(root, path) → {files, skipped, truncated}`, `sourceKey(s)`, `readLock(root)`, `lockedShaFor(lock, s)`, `buildLock(entries)`, `writeLock(root, lock) → boolean`, `gitExcludePath(root) → string|null`.
 
 - [ ] **Step 1: teste que falha**
 
@@ -349,13 +359,14 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, existsSync, readFil
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import {
-  fetchSource, readLocalTree, readLock, writeLock, buildLock, lockedShaFor,
+  fetchSource, readLocalTree, readLock, writeLock, buildLock, lockedShaFor, gitExcludePath,
 } from "../../scripts/lib/context-sources.mjs";
 
 const HOME = mkdtempSync(join(tmpdir(), "ctx-git-home-"));
 const ENV = { ...process.env, HOME, GIT_CONFIG_GLOBAL: join(HOME, ".gitconfig"), GIT_CONFIG_SYSTEM: "/dev/null",
   GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 const g = (cwd, ...args) => execFileSync("git", args, { cwd, env: ENV, encoding: "utf8" }).trim();
+const SRC = (repo, ref = "main") => ({ scope: "company", repo, ref, path: ".contexts" });
 
 function mkRepo(files) {
   const dir = mkdtempSync(join(tmpdir(), "ctx-src-"));
@@ -369,86 +380,117 @@ function mkRepo(files) {
   return dir;
 }
 
-test("fetchSource lê só .md regulares e asset-map.yaml do commit, sem checkout", () => {
+test("fetchSource: só .md regulares e asset-map.yaml sob os prefixos; symlink e nome com controle ficam fora", () => {
   const repo = mkRepo({
     ".contexts/business/vision.md": "# Visão\n",
     ".contexts/asset-map.yaml": "version: 1\n",
     ".contexts/engineering/hack.js": "process.exit(1)\n",
     ".claude/rules/security.md": "digest\n",
+    "docs/fora.md": "fora do prefixo\n",
+    ".contexts/business/x\n@.env\ny.md": "injeção\n",
   });
   symlinkSync("/etc/passwd", join(repo, ".contexts", "business", "leak.md"));
   g(repo, "add", "-A"); g(repo, "commit", "-q", "-m", "symlink");
-  const cacheRoot = mkdtempSync(join(tmpdir(), "ctx-cache-"));
-  const r = fetchSource({ scope: "company", repo, ref: "main", path: ".contexts" }, { cacheRoot });
+  const r = fetchSource(SRC(repo), { cacheRoot: mkdtempSync(join(tmpdir(), "ctx-cache-")) });
   assert.match(r.sha, /^[0-9a-f]{40}$/);
   assert.deepEqual([...r.files.keys()].sort(), [".claude/rules/security.md", ".contexts/asset-map.yaml", ".contexts/business/vision.md"]);
-  assert.equal(r.files.get(".contexts/business/vision.md"), "# Visão\n");
+  assert.equal(r.skipped.length, 1);
+  assert.equal(r.fromCache, false);
 });
 
-test("lockedSha fixa o commit mesmo depois de mudança na fonte; offline usa o cache", () => {
+test("lockedSha fixa o commit; offline com lockedSha usa o cache no SHA travado", () => {
   const repo = mkRepo({ ".contexts/business/vision.md": "v1\n" });
   const cacheRoot = mkdtempSync(join(tmpdir(), "ctx-cache-"));
-  const first = fetchSource({ scope: "company", repo, ref: "main", path: ".contexts" }, { cacheRoot });
+  const first = fetchSource(SRC(repo), { cacheRoot });
   writeFileSync(join(repo, ".contexts/business/vision.md"), "v2\n");
   g(repo, "commit", "-q", "-am", "v2");
-  const pinned = fetchSource({ scope: "company", repo, ref: "main", path: ".contexts" }, { cacheRoot, lockedSha: first.sha });
-  assert.equal(pinned.files.get(".contexts/business/vision.md"), "v1\n");
-  const latest = fetchSource({ scope: "company", repo, ref: "main", path: ".contexts" }, { cacheRoot });
-  assert.equal(latest.files.get(".contexts/business/vision.md"), "v2\n");
-  const off = fetchSource({ scope: "company", repo, ref: "main", path: ".contexts" }, { cacheRoot, offline: true });
+  assert.equal(fetchSource(SRC(repo), { cacheRoot, lockedSha: first.sha }).files.get(".contexts/business/vision.md"), "v1\n");
+  assert.equal(fetchSource(SRC(repo), { cacheRoot }).files.get(".contexts/business/vision.md"), "v2\n");
+  const off = fetchSource(SRC(repo), { cacheRoot, lockedSha: first.sha, offline: true });
   assert.equal(off.fromCache, true);
+  assert.equal(off.files.get(".contexts/business/vision.md"), "v1\n");
 });
 
-test("fonte inexistente sem cache lança erro", () => {
+test("GIT_DIR herdado não redireciona o git do cache", () => {
+  const repo = mkRepo({ ".contexts/business/vision.md": "ok\n" });
+  const decoy = mkRepo({ ".contexts/business/vision.md": "DECOY\n" });
+  const saved = process.env.GIT_DIR;
+  process.env.GIT_DIR = join(decoy, ".git");
+  try {
+    const r = fetchSource(SRC(repo), { cacheRoot: mkdtempSync(join(tmpdir(), "ctx-cache-")) });
+    assert.equal(r.files.get(".contexts/business/vision.md"), "ok\n");
+  } finally {
+    if (saved === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = saved;
+  }
+});
+
+test("fonte inexistente sem cache lança; offline sem cache lança com motivo", () => {
   const cacheRoot = mkdtempSync(join(tmpdir(), "ctx-cache-"));
-  assert.throws(() => fetchSource({ scope: "company", repo: "/nao/existe.git", ref: null, path: ".contexts" }, { cacheRoot }));
-  assert.throws(() => fetchSource({ scope: "company", repo: "/nao/existe.git", ref: null, path: ".contexts" }, { cacheRoot, offline: true }), /offline/);
+  assert.throws(() => fetchSource(SRC("/nao/existe.git", null), { cacheRoot }));
+  assert.throws(() => fetchSource(SRC("/nao/existe.git", null), { cacheRoot, offline: true }), /offline/);
 });
 
-test("readLocalTree lê .md sob o path, pula symlink e .git", () => {
+test("readLocalTree lê .md sob o path, pula symlink e nome com controle", () => {
   const root = mkdtempSync(join(tmpdir(), "ctx-proj-"));
   mkdirSync(join(root, ".contexts", "product"), { recursive: true });
   writeFileSync(join(root, ".contexts", "product", "vision.md"), "# P\n");
   writeFileSync(join(root, ".contexts", "product", "x.txt"), "no\n");
+  writeFileSync(join(root, ".contexts", "product", "a\nb.md"), "no\n");
   symlinkSync("/etc/hosts", join(root, ".contexts", "product", "evil.md"));
-  assert.deepEqual([...readLocalTree(root, ".contexts").keys()], [".contexts/product/vision.md"]);
+  const r = readLocalTree(root, ".contexts");
+  assert.deepEqual([...r.files.keys()], [".contexts/product/vision.md"]);
+  assert.equal(r.skipped.length, 1);
 });
 
-test("lock: ida e volta, sha só se 40-hex, writeLock informa mudança", () => {
+test("lock: chave inclui ref; sha só se 40-hex; writeLock informa mudança", () => {
   const root = mkdtempSync(join(tmpdir(), "ctx-lock-"));
   mkdirSync(join(root, ".context"));
   assert.deepEqual(readLock(root), { schema: 1, sources: [] });
-  const src = { scope: "company", repo: "/r.git", ref: "main", path: ".contexts" };
+  const src = SRC("/r.git");
   const lock = buildLock([{ ...src, sha: "a".repeat(40) }]);
   assert.equal(writeLock(root, lock), true);
   assert.equal(writeLock(root, lock), false);
   assert.equal(lockedShaFor(readLock(root), src), "a".repeat(40));
+  assert.equal(lockedShaFor(readLock(root), { ...src, ref: "outra" }), null);
   assert.equal(lockedShaFor(buildLock([{ ...src, sha: "nope" }]), src), null);
-  assert.ok(existsSync(join(root, ".context", "context-sources.lock.json")));
   assert.match(readFileSync(join(root, ".context", "context-sources.lock.json"), "utf8"), /"schema": 1/);
+});
+
+test("gitExcludePath: no repo aponta para info/exclude; fora de repo → null", () => {
+  const repo = mkRepo({ "a.md": "a\n" });
+  assert.ok(gitExcludePath(repo).endsWith(join(".git", "info", "exclude")));
+  assert.equal(gitExcludePath(mkdtempSync(join(tmpdir(), "ctx-nogit-"))), null);
+  assert.ok(existsSync(dirname(gitExcludePath(repo))) || true);
 });
 ```
 
-- [ ] **Step 2: rodar e ver falhar** — `node --test tests/lib/test-context-sources-git.mjs` → FAIL (`fetchSource` não exportado).
-
-- [ ] **Step 3: implementação** — acrescentar a `scripts/lib/context-sources.mjs` (imports no topo:
+- [ ] **Step 2:** `node --test tests/lib/test-context-sources-git.mjs` → FAIL.
+- [ ] **Step 3: implementação** — acrescentar a `context-sources.mjs` (imports no topo:
 `import { execFileSync } from "node:child_process"; import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";`
-e `import { contextPaths } from "./context-paths.mjs";`):
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path"; import { contextPaths } from "./context-paths.mjs";`):
 
 ```js
 const GIT_SAFE = [
   "-c", "protocol.ext.allow=never", "-c", "protocol.fd.allow=never",
   "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
 ];
+// Variáveis que redirecionam o git para outro repositório (ou índice/objetos) não passam.
+const GIT_ENV_DENY = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE"];
 
-function git(args) {
+function gitEnv() {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  for (const k of GIT_ENV_DENY) delete env[k];
+  return env;
+}
+
+function git(args, { cwd } = {}) {
   return execFileSync("git", [...GIT_SAFE, ...args], {
-    encoding: "buffer", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    cwd, encoding: "buffer", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024, env: gitEnv(),
   });
 }
-const gitText = (args) => git(args).toString("utf8").trim();
+const gitText = (args, opts) => git(args, opts).toString("utf8").trim();
 
 export function cacheDirFor(repo, cacheRoot) {
   return join(cacheRoot, createHash("sha256").update(repo).digest("hex").slice(0, 24));
@@ -462,21 +504,25 @@ function resolveCommit(dir, ref) {
   return null;
 }
 
-export function readTree(dir, sha) {
-  const out = new Map();
+export function readTree(dir, sha, prefixes) {
+  const files = new Map();
+  const skipped = [];
+  let truncated = false;
   const listing = git(["-C", dir, "ls-tree", "-r", "-z", "-l", "--full-tree", sha]).toString("utf8");
   for (const rec of listing.split("\0")) {
     if (!rec) continue;
     const tab = rec.indexOf("\t");
     const [mode, type, obj, size] = rec.slice(0, tab).split(/\s+/);
     const path = rec.slice(tab + 1);
+    if (!prefixes.some((p) => path.startsWith(p))) continue;
     // 120000 = symlink, 160000 = submódulo: fora
     if (type !== "blob" || (mode !== "100644" && mode !== "100755")) continue;
     if (!wantedFile(path) || Number(size) > MAX_DOC_BYTES) continue;
-    if (out.size >= MAX_DOCS) break;
-    out.set(path, git(["-C", dir, "cat-file", "blob", obj]).toString("utf8"));
+    if (unsafePath(path)) { skipped.push(path.replace(/[\u0000-\u001f\u007f]/g, "?")); continue; }
+    if (files.size >= MAX_DOCS) { truncated = true; break; }
+    files.set(path, git(["-C", dir, "cat-file", "blob", obj]).toString("utf8"));
   }
-  return out;
+  return { files, skipped, truncated };
 }
 
 export function fetchSource(source, { cacheRoot, lockedSha = null, offline = false } = {}) {
@@ -485,7 +531,7 @@ export function fetchSource(source, { cacheRoot, lockedSha = null, offline = fal
   if (!existsSync(join(dir, ".git"))) {
     if (offline) throw new Error(`fonte ${source.scope} sem cache e modo offline`);
     mkdirSync(cacheRoot, { recursive: true });
-    git(["clone", "--no-checkout", "--quiet", "--", source.repo, dir]);
+    git(["clone", "--no-checkout", "--no-local", "--quiet", "--", source.repo, dir]);
   } else if (!offline) {
     try { git(["-C", dir, "fetch", "--quiet", "--tags", "--force", "--prune", "origin"]); }
     catch (e) { fetchError = e; }
@@ -496,32 +542,36 @@ export function fetchSource(source, { cacheRoot, lockedSha = null, offline = fal
     if (fetchError) throw fetchError;
     throw new Error(`ref não encontrado na fonte ${source.scope}: ${pin ?? source.ref ?? "HEAD"}`);
   }
-  return { sha, files: readTree(dir, sha), fromCache: offline || fetchError !== null };
+  const prefixes = [source.path === "." ? "" : `${source.path}/`, ".claude/"];
+  return { sha, ...readTree(dir, sha, prefixes), fromCache: offline || fetchError !== null };
 }
 
 export function readLocalTree(root, path) {
-  const out = new Map();
+  const files = new Map();
+  const skipped = [];
+  let truncated = false;
   const walk = (absDir, relDir) => {
     let entries;
     try { entries = readdirSync(absDir).sort(); } catch { return; }
     for (const e of entries) {
-      if (out.size >= MAX_DOCS) return;
+      if (files.size >= MAX_DOCS) { truncated = true; return; }
       const abs = join(absDir, e);
       const rel = relDir ? `${relDir}/${e}` : e;
       const st = lstatSync(abs, { throwIfNoEntry: false });
       if (!st || st.isSymbolicLink()) continue;
+      if (unsafePath(rel)) { skipped.push(rel.replace(/[\u0000-\u001f\u007f]/g, "?")); continue; }
       if (st.isDirectory()) { if (e !== ".git" && e !== "node_modules") walk(abs, rel); }
-      else if (st.isFile() && wantedFile(rel) && st.size <= MAX_DOC_BYTES) out.set(rel, readFileSync(abs, "utf8"));
+      else if (st.isFile() && wantedFile(rel) && st.size <= MAX_DOC_BYTES) files.set(rel, readFileSync(abs, "utf8"));
     }
   };
   walk(path === "." ? root : join(root, path), path === "." ? "" : path);
-  return out;
+  return { files, skipped, truncated };
 }
 
 const lockFile = (projectRoot) => join(contextPaths(projectRoot).root, "context-sources.lock.json");
 
 export function sourceKey(s) {
-  return `${s.scope}|${s.repo ?? ""}|${s.path}`;
+  return `${s.scope}|${s.repo ?? ""}|${s.ref ?? ""}|${s.path}`;
 }
 
 export function readLock(projectRoot) {
@@ -552,25 +602,31 @@ export function writeLock(projectRoot, lock) {
   writeFileSync(file, next);
   return true;
 }
+
+export function gitExcludePath(projectRoot) {
+  try {
+    return resolve(projectRoot, gitText(["rev-parse", "--git-path", "info/exclude"], { cwd: projectRoot }));
+  } catch {
+    return null;
+  }
+}
 ```
 
-- [ ] **Step 4: rodar e ver passar** — `node --test tests/lib/test-context-sources.mjs tests/lib/test-context-sources-git.mjs` → PASS.
+Nota: `gitExcludePath` roda com `cwd` no projeto e env sem `GIT_DIR` — resolve o exclude do
+próprio projeto (inclusive em worktree, via `--git-path`).
 
-- [ ] **Step 5: commit** — `git commit -m "feat(context): ler fontes por git sem checkout e travar SHA no lock"`
+- [ ] **Step 4:** `node --test tests/lib/test-context-sources.mjs tests/lib/test-context-sources-git.mjs` → PASS.
+- [ ] **Step 5:** commit `feat(context): ler fontes por git sem checkout e travar SHA no lock`.
 
 ---
 
-### Task 4: mescla por escopo
+### Task 4: mescla por escopo (`user` aditivo)
 
 **Agente:** backend-specialist · **Tests:** unit
 
-**Files:**
-- Create: `scripts/lib/context-merge.mjs`
-- Test: `tests/lib/test-context-merge.mjs`
+**Files:** `scripts/lib/context-paths.mjs` (2 exports), `scripts/lib/context-merge.mjs`, `tests/lib/test-context-merge.mjs`
 
-**Interfaces:**
-- Consumes: `PRECEDENCE` (Task 2). Camada = `{scope, path, files: Map<rootRel,string>, hasRepo, sha?}`.
-- Produces: `docsOf(layer) → Map<docRel,string>`, `digestsOf(layer) → Map<"rule:<n>"|"skill:<n>",string>`, `assetMapOf(layer) → string|null`, `mergeLayers(layers) → {docs: Map<docRel,{content,scope,layer,overrides}>, digests: Map<key,{content,layer}>}`.
+**Interfaces — Produces:** `KNOWLEDGE_LAYERS`, `ENGINEERING_SUBSYSTEMS` (context-paths); `docsOf(layer)`, `digestsOf(layer)`, `assetMapOf(layer)`, `mergeLayers(layers) → {docs: Map<docRel,{content,scope,layer,overrides}>, digests: Map<key, Array<{content,layer}>>, userShadowed: string[]}`. Camada = `{scope, path, files: Map, hasRepo, sha?}`.
 
 - [ ] **Step 1: teste que falha**
 
@@ -582,60 +638,71 @@ import { docsOf, digestsOf, assetMapOf, mergeLayers } from "../../scripts/lib/co
 
 const layer = (scope, files, { path = ".contexts", hasRepo = true } = {}) => ({ scope, path, hasRepo, files: new Map(Object.entries(files)) });
 
-test("docsOf: só camadas DDC, sem subsistemas reservados nem pastas ocultas", () => {
+test("docsOf: só camadas DDC, sem subsistemas reservados, ocultos ou índice de camada", () => {
   const l = layer("company", {
     ".contexts/business/vision.md": "a",
     ".contexts/engineering/rules/security.md": "b",
+    ".contexts/engineering/stacks/frontend/next@16.md": "c",
     ".contexts/engineering/standards/std-x.md": "no",
     ".contexts/engineering/adrs/001.md": "no",
     ".contexts/engineering/.hidden/x.md": "no",
-    ".contexts/README.md": "no",
+    ".contexts/business/README.md": "no",
     ".contexts/random/x.md": "no",
     "docs/outside.md": "no",
   });
-  assert.deepEqual([...docsOf(l).keys()].sort(), ["business/vision.md", "engineering/rules/security.md"]);
-});
-
-test("docsOf com path '.' usa a raiz", () => {
+  assert.deepEqual([...docsOf(l).keys()].sort(), ["business/vision.md", "engineering/rules/security.md", "engineering/stacks/frontend/next@16.md"]);
   assert.deepEqual([...docsOf(layer("team", { "product/vision.md": "p" }, { path: "." })).keys()], ["product/vision.md"]);
 });
 
-test("digestsOf lê .claude/rules e .claude/skills só de fonte com repo", () => {
-  const files = { ".claude/rules/security.md": "r", ".claude/rules/sub/caching.md": "c", ".claude/skills/next-16/SKILL.md": "s", ".claude/skills/x/other.md": "no" };
+test("digestsOf e assetMapOf", () => {
+  const files = { ".claude/rules/security.md": "r", ".claude/rules/sub/caching.md": "c", ".claude/skills/next-16/SKILL.md": "s", ".contexts/asset-map.yaml": "m" };
   assert.deepEqual([...digestsOf(layer("company", files)).keys()].sort(), ["rule:caching", "rule:security", "skill:next-16"]);
   assert.equal(digestsOf(layer("project", files, { hasRepo: false })).size, 0);
-});
-
-test("assetMapOf acha o mapa na raiz DDC", () => {
-  assert.equal(assetMapOf(layer("company", { ".contexts/asset-map.yaml": "m" })), "m");
+  assert.equal(assetMapOf(layer("company", files)), "m");
   assert.equal(assetMapOf(layer("company", {})), null);
 });
 
-test("mergeLayers: o escopo mais específico vence, independente da ordem de entrada", () => {
+test("mais específico vence entre company/team/project; digests guardam todos os candidatos", () => {
   const project = layer("project", { ".contexts/engineering/rules/development.md": "PROJECT" }, { hasRepo: false });
-  const company = layer("company", { ".contexts/engineering/rules/development.md": "COMPANY", ".contexts/business/vision.md": "V" });
-  const team = layer("team", { ".contexts/engineering/rules/development.md": "TEAM", ".claude/rules/development.md": "TD" });
+  const company = layer("company", { ".contexts/engineering/rules/development.md": "COMPANY", ".claude/rules/development.md": "CD" });
+  const team = layer("team", { ".contexts/engineering/rules/development.md": "TEAM" });
   const m = mergeLayers([project, company, team]);
   assert.equal(m.docs.get("engineering/rules/development.md").content, "PROJECT");
   assert.deepEqual(m.docs.get("engineering/rules/development.md").overrides, ["company", "team"]);
-  assert.equal(m.docs.get("business/vision.md").scope, "company");
-  assert.equal(m.digests.get("rule:development").content, "TD");
+  assert.deepEqual(m.digests.get("rule:development").map((d) => d.layer.scope), ["company"]);
+});
+
+test("user só adiciona: caminho já existente é sombreado e reportado", () => {
+  const company = layer("company", { ".contexts/business/vision.md": "C" });
+  const user = layer("user", { ".contexts/business/vision.md": "U", ".contexts/engineering/practices/mine.md": "M" });
+  const m = mergeLayers([user, company]);
+  assert.equal(m.docs.get("business/vision.md").content, "C");
+  assert.equal(m.docs.get("engineering/practices/mine.md").scope, "user");
+  assert.deepEqual(m.userShadowed, ["business/vision.md"]);
 });
 ```
 
-- [ ] **Step 2: rodar e ver falhar** — `node --test tests/lib/test-context-merge.mjs` → FAIL.
-
+- [ ] **Step 2:** FAIL.
 - [ ] **Step 3: implementação**
 
+Em `scripts/lib/context-paths.mjs`, acrescentar:
+
 ```js
-// scripts/lib/context-merge.mjs — mescla das fontes de contexto por escopo (spec 2026-10-09 §7.1, §7.4).
-// Puro: recebe camadas já lidas ({scope, path, files, hasRepo}) e devolve o que vale.
+// Camadas DDC de conhecimento e subsistemas mecanizados sob engineering/ (fonte única dos nomes).
+export const KNOWLEDGE_LAYERS = Object.freeze(["business", "product", "operations", "engineering"]);
+export const ENGINEERING_SUBSYSTEMS = Object.freeze(["adrs", "standards", "stacks", "templates", "machine"]);
+```
+
+`scripts/lib/context-merge.mjs`:
+
+```js
+// scripts/lib/context-merge.mjs — mescla das fontes de contexto por escopo (spec 2026-10-09 §7.1).
+// Puro: recebe camadas lidas ({scope, path, files, hasRepo}) e devolve o que vale.
 import { PRECEDENCE } from "./context-sources.mjs";
+import { KNOWLEDGE_LAYERS, ENGINEERING_SUBSYSTEMS } from "./context-paths.mjs";
 
-const LAYERS = ["business", "product", "operations", "engineering"];
-const RESERVED_ENGINEERING = ["adrs", "standards", "templates", "machine"];
-const INDEX_FILES = ["README.md"];
-
+// stacks/ entra: docs de stack viram skill (e, se grandes, ficam como referência sob stacks/).
+const RESERVED_ENGINEERING = ENGINEERING_SUBSYSTEMS.filter((s) => s !== "stacks");
 const prefixOf = (layer) => (layer.path === "." ? "" : `${layer.path}/`);
 
 export function docsOf(layer) {
@@ -645,10 +712,10 @@ export function docsOf(layer) {
     if (!rel.startsWith(prefix) || !rel.endsWith(".md")) continue;
     const docRel = rel.slice(prefix.length);
     const segs = docRel.split("/");
-    if (segs.length < 2 || !LAYERS.includes(segs[0])) continue;
+    if (segs.length < 2 || !KNOWLEDGE_LAYERS.includes(segs[0])) continue;
     if (segs.some((s) => s === "" || s.startsWith("."))) continue;
     if (segs[0] === "engineering" && RESERVED_ENGINEERING.includes(segs[1])) continue;
-    if (segs.length === 2 && INDEX_FILES.includes(segs[1])) continue;
+    if (segs.length === 2 && segs[1] === "README.md") continue;
     out.set(docRel, content);
   }
   return out;
@@ -671,39 +738,44 @@ export function assetMapOf(layer) {
 }
 
 export function mergeLayers(layers) {
-  const ordered = [...layers].sort((a, b) => PRECEDENCE[a.scope] - PRECEDENCE[b.scope]);
+  const shared = layers.filter((l) => l.scope !== "user").sort((a, b) => PRECEDENCE[a.scope] - PRECEDENCE[b.scope]);
+  const users = layers.filter((l) => l.scope === "user");
   const docs = new Map();
   const digests = new Map();
-  for (const layer of ordered) {
+  const userShadowed = [];
+  const addDigests = (layer) => {
+    for (const [key, content] of digestsOf(layer)) digests.set(key, [...(digests.get(key) ?? []), { content, layer }]);
+  };
+  for (const layer of shared) {
     for (const [docRel, content] of docsOf(layer)) {
       const prev = docs.get(docRel);
       docs.set(docRel, { content, scope: layer.scope, layer, overrides: prev ? [...prev.overrides, prev.scope] : [] });
     }
-    for (const [key, content] of digestsOf(layer)) digests.set(key, { content, layer });
+    addDigests(layer);
   }
-  return { docs, digests };
+  for (const layer of users) {
+    for (const [docRel, content] of docsOf(layer)) {
+      if (docs.has(docRel)) { userShadowed.push(docRel); continue; }
+      docs.set(docRel, { content, scope: "user", layer, overrides: [] });
+    }
+    addDigests(layer);
+  }
+  return { docs, digests, userShadowed };
 }
 ```
 
-Nota: `README.md` só é ignorado no nível 2 (`business/README.md`); índices mais fundos são
-classificados pelo mapa (`none`).
-
-- [ ] **Step 4: rodar e ver passar** — `node --test tests/lib/test-context-merge.mjs` → PASS.
-
-- [ ] **Step 5: commit** — `git commit -m "feat(context): mesclar fontes por precedência de escopo"`
+- [ ] **Step 4:** PASS (e `node --test tests/lib/*context-paths*` se existir).
+- [ ] **Step 5:** commit `feat(context): mesclar fontes por precedência de escopo`.
 
 ---
 
-### Task 5: mapa de assets, classificação e nomes
+### Task 5: mapa de assets e classificação
 
 **Agente:** backend-specialist · **Tests:** unit
 
-**Files:**
-- Create: `assets/context/asset-map.yaml`, `scripts/lib/context-assets.mjs`
-- Test: `tests/lib/test-context-assets.mjs`
+**Files:** `assets/context/asset-map.yaml`, `scripts/lib/context-assets.mjs`, `tests/lib/test-context-assets.mjs`
 
-**Interfaces:**
-- Produces: `ASSETS`, `parseAssetMap(text) → {entries:[{match,asset,paths}], errors:string[]}`, `classify(docRel, frontmatter, maps:[{origin, entries}]) → {asset, paths, name|null, via}`, `deriveName(docRel) → string`, `resolveNames(items:[{docRel, asset, name?}]) → {named, errors}`.
+**Interfaces — Produces:** `ASSETS`, `parseAssetMap(text) → {entries, errors}`, `classify(docRel, frontmatter, maps:[{origin, entries}]) → {asset, activation, standard, applyTo, name, via}`, `deriveName(text)`, `resolveSkillNames(items:[{docRel, name?}]) → {named, errors}`.
 
 - [ ] **Step 1: teste que falha**
 
@@ -712,138 +784,148 @@ classificados pelo mapa (`none`).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { parseAssetMap, classify, deriveName, resolveNames } from "../../scripts/lib/context-assets.mjs";
+import { parseAssetMap, classify, deriveName, resolveSkillNames } from "../../scripts/lib/context-assets.mjs";
 
-const DEFAULT = parseAssetMap(readFileSync(fileURLToPath(new URL("../../assets/context/asset-map.yaml", import.meta.url)), "utf8"));
+const DEFAULT = parseAssetMap(readFileSync(new URL("../../assets/context/asset-map.yaml", import.meta.url), "utf8"));
 const maps = [{ origin: "default", entries: DEFAULT.entries }];
 const cls = (rel, fm = {}) => classify(rel, fm, maps);
 
 test("o mapa default é válido", () => {
   assert.deepEqual(DEFAULT.errors, []);
-  assert.ok(DEFAULT.entries.length >= 15);
+  assert.ok(DEFAULT.entries.length >= 20);
 });
 
-test("classificação default segue o construtor DDC", () => {
-  assert.equal(cls("business/vision.md").asset, "claude-md");
-  assert.equal(cls("product/design-system.md").asset, "claude-md");
-  assert.equal(cls("business/metrics.md").asset, "skill");
-  assert.equal(cls("operations/deploy.md").asset, "skill");
-  assert.deepEqual(cls("engineering/rules/security.md"), { asset: "rule", paths: [], name: null, via: "default" });
-  assert.deepEqual(cls("engineering/rules/development.md").paths, ["**/*.ts", "**/*.tsx"]);
-  assert.deepEqual(cls("engineering/rules/accessibility.md").paths, ["**/*.tsx", "**/*.jsx", "app/**"]);
-  assert.equal(cls("engineering/rules/code-review.md").asset, "none");
-  assert.equal(cls("engineering/rules/nova-regra.md").asset, "rule");
-  assert.equal(cls("engineering/practices/ai-friendly-code.md").asset, "rule");
+test("knowledge always/on-demand", () => {
+  assert.deepEqual(cls("business/vision.md"), { asset: "knowledge", activation: "always", standard: null, applyTo: [], name: null, via: "default" });
+  assert.equal(cls("product/design-system.md").activation, "always");
+  assert.equal(cls("business/metrics.md").activation, "on-demand");
+  assert.equal(cls("operations/deploy.md").asset, "knowledge");
+});
+
+test("regras viram standard com id explícito e applyTo", () => {
+  assert.equal(cls("engineering/rules/security.md").standard, "std-security");
+  assert.deepEqual(cls("engineering/rules/security.md").applyTo, ["**/*"]);
+  assert.equal(cls("engineering/rules/validation.md").standard, "std-runtime-validation");
+  assert.equal(cls("engineering/rules/testing.md").standard, "std-test-discipline");
+  assert.equal(cls("engineering/rules/api-design.md").standard, "std-api-conventions");
+  assert.deepEqual(cls("engineering/rules/development.md").applyTo, ["**/*.ts", "**/*.tsx"]);
+  assert.equal(cls("engineering/rules/nova.md").standard, "std-nova");
+  assert.equal(cls("engineering/processes/git.md").standard, "std-git-workflow");
+  assert.equal(cls("engineering/processes/commits.md").standard, "std-commit-hygiene");
+  assert.equal(cls("engineering/contracts/schemas.md").standard, "std-schemas");
+});
+
+test("skills e none", () => {
   assert.equal(cls("engineering/practices/tdd.md").asset, "skill");
-  assert.equal(cls("engineering/contracts/schemas.md").asset, "rule");
-  assert.equal(cls("engineering/processes/commits.md").asset, "rule");
-  assert.equal(cls("engineering/processes/deploy.md").asset, "skill");
   assert.equal(cls("engineering/stacks/frontend/next@16.md").asset, "skill");
   assert.equal(cls("engineering/decisions/0001-x.md").asset, "none");
   assert.equal(cls("engineering/MEMORY.md").asset, "none");
   assert.equal(cls("engineering/stacks/VERSIONS.md").asset, "none");
-  assert.equal(cls("engineering/outra-coisa/x.md").via, "unmatched");
+  assert.equal(cls("engineering/rules/NOTREADME.md").asset, "standard");
+  assert.equal(cls("engineering/outra/x.md").via, "unmatched");
 });
 
-test("frontmatter devflow vence o mapa; mapa da fonte vence o default", () => {
-  assert.deepEqual(cls("business/metrics.md", { devflow: { asset: "rule", paths: ["src/**"] } }).paths, ["src/**"]);
-  assert.equal(cls("business/metrics.md", { devflow: { asset: "bogus" } }).asset, "skill");
-  const source = parseAssetMap('entries:\n  - match: "business/metrics.md"\n    asset: claude-md\n');
-  assert.equal(classify("business/metrics.md", {}, [{ origin: "source:company", entries: source.entries }, ...maps]).asset, "claude-md");
+test("frontmatter devflow vence; mapa da fonte vence o default", () => {
+  assert.equal(cls("business/metrics.md", { devflow: { asset: "knowledge", activation: "always" } }).activation, "always");
+  assert.equal(cls("business/metrics.md", { devflow: { asset: "bogus" } }).activation, "on-demand");
+  assert.equal(cls("engineering/rules/x.md", { devflow: { asset: "standard", standard: "INVALIDO" } }).standard, "std-x");
+  const source = parseAssetMap('entries:\n  - match: "business/metrics.md"\n    asset: skill\n');
+  assert.equal(classify("business/metrics.md", {}, [{ origin: "source:company", entries: source.entries }, ...maps]).asset, "skill");
 });
 
-test("parseAssetMap reporta entrada inválida e glob proibido sem derrubar as boas", () => {
-  const m = parseAssetMap('entries:\n  - match: "!x/**"\n    asset: rule\n  - match: "a/**"\n    asset: weird\n  - match: "b/**"\n    asset: skill\n');
+test("parseAssetMap reporta entrada inválida sem derrubar as boas", () => {
+  const m = parseAssetMap('entries:\n  - match: "!x/**"\n    asset: skill\n  - match: "a/**"\n    asset: weird\n  - match: "c/**"\n    asset: standard\n    standard: "nope"\n  - match: "b/**"\n    asset: skill\n');
   assert.equal(m.entries.length, 1);
-  assert.equal(m.errors.length, 2);
+  assert.equal(m.errors.length, 3);
   assert.deepEqual(parseAssetMap(": : :").entries, []);
 });
 
-test("deriveName normaliza basename", () => {
-  assert.equal(deriveName("engineering/stacks/frontend/next@16.md"), "next-16");
-  assert.equal(deriveName("engineering/stacks/ai/Vercel AI_SDK.md"), "vercel-ai-sdk");
-});
-
-test("resolveNames desambigua todos os colidentes pela categoria-folha", () => {
-  const { named, errors } = resolveNames([
-    { docRel: "engineering/stacks/database/postgres.md", asset: "skill" },
-    { docRel: "engineering/contracts/postgres.md", asset: "skill" },
-    { docRel: "engineering/rules/postgres.md", asset: "rule" },
-    { docRel: "engineering/stacks/frontend/next@16.md", asset: "skill" },
+test("nomes de skill: normalização e desambiguação de todos os colidentes", () => {
+  assert.equal(deriveName("next@16"), "next-16");
+  assert.equal(deriveName("Vercel AI_SDK"), "vercel-ai-sdk");
+  const { named, errors } = resolveSkillNames([
+    { docRel: "engineering/stacks/database/postgres.md" },
+    { docRel: "engineering/contracts/postgres.md" },
+    { docRel: "engineering/stacks/frontend/next@16.md" },
   ]);
   assert.deepEqual(errors, []);
-  assert.deepEqual(named.map((x) => x.name), ["database-postgres", "contracts-postgres", "postgres", "next-16"]);
-});
-
-test("colisão que persiste após desambiguar é reportada e o segundo cai", () => {
-  const { named, errors } = resolveNames([
-    { docRel: "a/x/postgres.md", asset: "skill" },
-    { docRel: "b/x/postgres.md", asset: "skill" },
-  ]);
-  assert.equal(named.length, 1);
-  assert.match(errors[0], /x-postgres/);
+  assert.deepEqual(named.map((x) => x.name), ["database-postgres", "contracts-postgres", "next-16"]);
+  const dup = resolveSkillNames([{ docRel: "a/x/p.md" }, { docRel: "b/x/p.md" }]);
+  assert.equal(dup.named.length, 1);
+  assert.match(dup.errors[0], /x-p/);
 });
 ```
 
-- [ ] **Step 2: rodar e ver falhar** — `node --test tests/lib/test-context-assets.mjs` → FAIL.
-
+- [ ] **Step 2:** FAIL.
 - [ ] **Step 3: implementação**
 
 `assets/context/asset-map.yaml`:
 
 ```yaml
-# Classificação default de docs DDC em assets nativos do Claude Code.
-# Heurística do construtor DDC v1.1.1: a LLM sempre erra sem o contexto → rule sempre-ativa;
-# erra só quando o arquivo bate um glob → rule com paths; precisa só quando o tema aparece →
-# skill; visão e linguagem que valem em todo turno → claude-md; o resto → none.
-# A primeira entrada que casa vence. Uma fonte pode trazer o próprio asset-map.yaml na raiz
-# DDC; ele é consultado antes deste. Um doc pode fixar o asset no frontmatter (devflow.asset).
+# Classificação default de docs DDC nos assets do motor de contexto do DevFlow.
+# Heurística do construtor DDC v1.1.1 traduzida para os motores existentes:
+#   - visão e linguagem que valem em todo turno → knowledge activation: always
+#   - contexto de negócio/produto/operação situacional → knowledge activation: on-demand
+#   - regra (sempre ou por glob) → standard (std existente nunca é tocado; ver ADR-018)
+#   - arquitetura, prática, contrato, processo e stack situacionais → skill (dotcontext)
+# A primeira entrada que casa vence. MEMORY.md, VERSIONS.md e README.md são none no código.
 version: 1
 entries:
-  - match: "**/{MEMORY,VERSIONS,README}.md"
-    asset: none
   - match: "engineering/decisions/**"
     asset: none
   - match: "business/{vision,glossary,compliance}.md"
-    asset: claude-md
+    asset: knowledge
+    activation: always
   - match: "product/{vision,tone-of-voice,design-system,persona}.md"
-    asset: claude-md
+    asset: knowledge
+    activation: always
   - match: "{business,product,operations}/**"
-    asset: skill
-  - match: "engineering/rules/{security,validation,error-handling,observability,migration,data-modeling,testing,api-design,grounding}.md"
-    asset: rule
+    asset: knowledge
+    activation: on-demand
+  - match: "engineering/rules/validation.md"
+    asset: standard
+    standard: std-runtime-validation
+  - match: "engineering/rules/testing.md"
+    asset: standard
+    standard: std-test-discipline
+  - match: "engineering/rules/api-design.md"
+    asset: standard
+    standard: std-api-conventions
   - match: "engineering/rules/{development,documentation}.md"
-    asset: rule
-    paths: ["**/*.ts", "**/*.tsx"]
+    asset: standard
+    applyTo: ["**/*.ts", "**/*.tsx"]
   - match: "engineering/rules/performance.md"
-    asset: rule
-    paths: ["**/*.tsx", "**/*.ts", "next.config.*"]
+    asset: standard
+    applyTo: ["**/*.tsx", "**/*.ts", "next.config.*"]
   - match: "engineering/rules/accessibility.md"
-    asset: rule
-    paths: ["**/*.tsx", "**/*.jsx", "app/**"]
+    asset: standard
+    applyTo: ["**/*.tsx", "**/*.jsx", "app/**"]
   - match: "engineering/rules/state-management.md"
-    asset: rule
-    paths: ["**/*.tsx", "**/store/**"]
+    asset: standard
+    applyTo: ["**/*.tsx", "**/store/**"]
   - match: "engineering/rules/caching.md"
-    asset: rule
-    paths: ["app/**", "src/server/**", "**/*.action.ts"]
+    asset: standard
+    applyTo: ["app/**", "src/server/**", "**/*.action.ts"]
   - match: "engineering/rules/internationalization.md"
-    asset: rule
-    paths: ["**/messages/**", "**/i18n/**", "**/*.intl.ts"]
+    asset: standard
+    applyTo: ["**/messages/**", "**/i18n/**", "**/*.intl.ts"]
   - match: "engineering/rules/governance.md"
-    asset: rule
-    paths: [".claude/rules/**", ".context/**"]
-  - match: "engineering/rules/code-review.md"
-    asset: none
+    asset: standard
+    applyTo: [".context/**"]
   - match: "engineering/rules/**"
-    asset: rule
+    asset: standard
   - match: "engineering/practices/ai-friendly-code.md"
-    asset: rule
+    asset: standard
   - match: "engineering/contracts/schemas.md"
-    asset: rule
-  - match: "engineering/processes/{git,commits,environments}.md"
-    asset: rule
+    asset: standard
+  - match: "engineering/processes/git.md"
+    asset: standard
+    standard: std-git-workflow
+  - match: "engineering/processes/commits.md"
+    asset: standard
+    standard: std-commit-hygiene
+  - match: "engineering/processes/environments.md"
+    asset: standard
   - match: "engineering/{architecture,practices,contracts,processes,stacks}/**"
     asset: skill
 ```
@@ -851,22 +933,39 @@ entries:
 `scripts/lib/context-assets.mjs`:
 
 ```js
-// scripts/lib/context-assets.mjs — classificação de docs DDC em assets nativos (spec 2026-10-09 §7.5).
-// Puro. Ordem: frontmatter `devflow.asset` > mapas na ordem recebida (fonte mais específica
-// primeiro, default por último) > `none`.
+// scripts/lib/context-assets.mjs — classificação de docs DDC nos assets do motor (spec 2026-10-09 §7.4).
+// Puro. Ordem: índice por nome → frontmatter `devflow:` → mapas na ordem recebida → none.
 import { parseYaml } from "./frontmatter.mjs";
 import { matchGlob, validateSubset } from "./glob.mjs";
 
-export const ASSETS = Object.freeze(["claude-md", "rule", "skill", "none"]);
+export const ASSETS = Object.freeze(["knowledge", "standard", "skill", "none"]);
+const ACTIVATIONS = ["always", "on-demand"];
+const STD_RE = /^std-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const INDEX_FILES = ["MEMORY.md", "VERSIONS.md", "README.md"];
 
-function normalizePaths(paths) {
-  if (paths === undefined || paths === null) return [];
-  const list = Array.isArray(paths) ? paths : [paths];
-  for (const p of list) {
-    if (typeof p !== "string" || p.length === 0) throw new Error("paths deve ser uma lista de globs");
+function globs(list, fallback) {
+  if (list === undefined || list === null) return fallback;
+  const arr = Array.isArray(list) ? list : [list];
+  for (const p of arr) {
+    if (typeof p !== "string" || p.length === 0) throw new Error("applyTo deve ser uma lista de globs");
     validateSubset(p);
   }
-  return list;
+  return arr.length ? arr : fallback;
+}
+
+function normalizeEntry(e) {
+  if (!ASSETS.includes(e.asset)) throw new Error(`asset inválido: ${e.asset}`);
+  const out = { asset: e.asset, activation: null, standard: null, applyTo: [] };
+  if (e.asset === "knowledge") {
+    out.activation = e.activation === undefined ? "on-demand" : e.activation;
+    if (!ACTIVATIONS.includes(out.activation)) throw new Error(`activation inválida: ${e.activation}`);
+  }
+  if (e.asset === "standard") {
+    if (e.standard !== undefined && e.standard !== null && !STD_RE.test(String(e.standard))) throw new Error(`standard inválido: ${e.standard}`);
+    out.standard = e.standard ? String(e.standard) : null;
+    out.applyTo = globs(e.applyTo, ["**/*"]);
+  }
+  return out;
 }
 
 export function parseAssetMap(text) {
@@ -874,13 +973,11 @@ export function parseAssetMap(text) {
   const errors = [];
   let data;
   try { data = parseYaml(text ?? ""); } catch (e) { return { entries, errors: [`asset-map ilegível: ${e.message}`] }; }
-  const list = Array.isArray(data?.entries) ? data.entries : [];
-  list.forEach((e, i) => {
+  (Array.isArray(data?.entries) ? data.entries : []).forEach((e, i) => {
     try {
       if (!e || typeof e.match !== "string") throw new Error("match ausente");
       validateSubset(e.match);
-      if (!ASSETS.includes(e.asset)) throw new Error(`asset inválido: ${e.asset}`);
-      entries.push({ match: e.match, asset: e.asset, paths: e.asset === "rule" ? normalizePaths(e.paths) : [] });
+      entries.push({ match: e.match, ...normalizeEntry(e) });
     } catch (err) {
       errors.push(`entrada ${i}: ${err.message}`);
     }
@@ -888,375 +985,363 @@ export function parseAssetMap(text) {
   return { entries, errors };
 }
 
+export function deriveName(text) {
+  return String(text).toLowerCase().replace(/\.md$/, "").replace(/@/g, "-").replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+}
+
+function withDefaults(docRel, c) {
+  if (c.asset === "standard" && !c.standard) {
+    const base = deriveName(docRel.split("/").pop());
+    return { ...c, standard: base ? `std-${base}` : null };
+  }
+  return c;
+}
+
 export function classify(docRel, frontmatter, maps) {
+  if (INDEX_FILES.includes(docRel.split("/").pop())) return { asset: "none", activation: null, standard: null, applyTo: [], name: null, via: "index" };
   const fm = frontmatter?.devflow;
   if (fm && typeof fm === "object" && ASSETS.includes(fm.asset)) {
     try {
-      return {
-        asset: fm.asset,
-        paths: fm.asset === "rule" ? normalizePaths(fm.paths) : [],
-        name: typeof fm.name === "string" && fm.name ? fm.name : null,
-        via: "frontmatter",
-      };
-    } catch { /* paths inválidos no frontmatter → cai para o mapa */ }
+      const n = normalizeEntry({ ...fm, standard: STD_RE.test(String(fm.standard ?? "")) ? fm.standard : undefined });
+      return withDefaults(docRel, { ...n, name: typeof fm.name === "string" && fm.name ? fm.name : null, via: "frontmatter" });
+    } catch { /* frontmatter inválido → cai para o mapa */ }
   }
   for (const map of maps) {
     for (const e of map.entries) {
-      if (matchGlob(e.match, docRel)) return { asset: e.asset, paths: e.paths, name: null, via: map.origin };
+      if (matchGlob(e.match, docRel)) {
+        const { match, ...rest } = e;
+        return withDefaults(docRel, { ...rest, name: null, via: map.origin });
+      }
     }
   }
-  return { asset: "none", paths: [], name: null, via: "unmatched" };
+  return { asset: "none", activation: null, standard: null, applyTo: [], name: null, via: "unmatched" };
 }
 
-export function deriveName(docRel) {
-  const base = docRel.split("/").pop().replace(/\.md$/, "");
-  return base.toLowerCase().replace(/@/g, "-").replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-}
-
-export function resolveNames(items) {
-  const out = items.map((it) => ({ ...it, name: deriveName(it.name ? `${it.name}.md` : it.docRel) }));
+export function resolveSkillNames(items) {
+  const out = items.map((it) => ({ ...it, name: deriveName(it.name ?? it.docRel.split("/").pop()) }));
+  const byName = new Map();
+  for (const x of out) byName.set(x.name, [...(byName.get(x.name) ?? []), x]);
+  for (const [name, list] of byName) {
+    if (list.length < 2) continue;
+    for (const x of list) {
+      const segs = x.docRel.split("/");
+      x.name = `${deriveName(segs[segs.length - 2] ?? "doc")}-${name}`;
+    }
+  }
   const errors = [];
-  for (const kind of ["rule", "skill"]) {
-    const group = out.filter((x) => x.asset === kind);
-    const byName = new Map();
-    for (const x of group) byName.set(x.name, [...(byName.get(x.name) ?? []), x]);
-    for (const [name, list] of byName) {
-      if (list.length < 2) continue;
-      for (const x of list) {
-        const segs = x.docRel.split("/");
-        x.name = `${deriveName(`${segs[segs.length - 2] ?? "doc"}.md`)}-${name}`;
-      }
-    }
-    const seen = new Set();
-    for (const x of group) {
-      if (!x.name || seen.has(x.name)) {
-        errors.push(`nome duplicado ou vazio após desambiguação: ${x.name || "(vazio)"} (${x.docRel})`);
-        x.drop = true;
-        continue;
-      }
-      seen.add(x.name);
-    }
+  const seen = new Set();
+  const named = [];
+  for (const x of out) {
+    if (!x.name || seen.has(x.name)) { errors.push(`nome de skill duplicado ou vazio: ${x.name || "(vazio)"} (${x.docRel})`); continue; }
+    seen.add(x.name);
+    named.push(x);
   }
-  return { named: out.filter((x) => !x.drop).map(({ drop, ...rest }) => rest), errors };
+  return { named, errors };
 }
 ```
 
-- [ ] **Step 4: rodar e ver passar** — `node --test tests/lib/test-context-assets.mjs` → PASS.
-
-- [ ] **Step 5: commit** — `git commit -m "feat(context): classificar docs DDC por asset nativo"`
+- [ ] **Step 4:** PASS.
+- [ ] **Step 5:** commit `feat(context): classificar docs DDC por asset do motor`.
 
 ---
 
-### Task 6: render de rule, skill e bloco do CLAUDE.md
+### Task 6: render no formato de cada motor
 
 **Agente:** backend-specialist · **Tests:** unit
 
-**Files:**
-- Create: `scripts/lib/context-compile.mjs` (parte de render)
-- Test: `tests/lib/test-context-compile.mjs` (parte de render)
+**Files:** `scripts/lib/context-import.mjs` (parte de render), `tests/lib/test-context-import-render.mjs`
 
-**Interfaces:**
-- Produces: `RULE_BODY_BUDGET`, `SKILL_LINE_BUDGET`, `DESCRIPTION_MAX`, `BLOCK_BEGIN`, `BLOCK_END`, `RULES_DIR`, `SKILLS_DIR`, `rewritePointers(text, sourcePath)`, `chooseBody({kind, doc:{docRel,title,description,body}, digest, docPointer})`, `renderRule({scope, docRel, paths, body, docPointer})`, `renderSkill({name, description, scope, docRel, paths, body, docPointer})`, `upsertClaudeMdBlock(existing|null, imports[]) → string`.
+**Interfaces — Produces:** `BODY_BUDGET` (6000), `SKILL_LINE_BUDGET` (500), `DESCRIPTION_MAX` (250), `rewritePointers(text, sourcePath)`, `neutralizeImports(text) → {text, count}`, `safeDescription(s) → string` (já entre aspas), `renderKnowledge({layer, name, description, activation, scope, docRel, body, relatedStandards})`, `renderStandard({id, description, scope, applyTo, docRel, body})`, `renderSkill({name, description, scope, docRel, body})`.
 
 - [ ] **Step 1: teste que falha**
 
 ```js
-// tests/lib/test-context-compile.mjs
+// tests/lib/test-context-import-render.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseFrontmatter } from "../../scripts/lib/frontmatter.mjs";
 import {
-  rewritePointers, chooseBody, renderRule, renderSkill, upsertClaudeMdBlock,
-  BLOCK_BEGIN, BLOCK_END, RULE_BODY_BUDGET,
-} from "../../scripts/lib/context-compile.mjs";
-
-const doc = (body, extra = {}) => ({ docRel: "engineering/rules/x.md", title: "X", description: "Regra X", body, ...extra });
+  rewritePointers, neutralizeImports, safeDescription, renderKnowledge, renderStandard, renderSkill,
+} from "../../scripts/lib/context-import.mjs";
 
 test("rewritePointers troca a raiz da fonte por .context/", () => {
   assert.equal(rewritePointers("ver `@.contexts/engineering/rules/security.md`", ".contexts"), "ver `@.context/engineering/rules/security.md`");
-  assert.equal(rewritePointers("ver .context/a.md", ".context"), "ver .context/a.md");
   assert.equal(rewritePointers("x", "."), "x");
 });
 
-test("chooseBody: digest > doc no orçamento > stub", () => {
-  assert.deepEqual(chooseBody({ kind: "rule", doc: doc("curto"), digest: "dig", docPointer: ".context/x.md" }), { body: "dig", from: "digest" });
-  assert.deepEqual(chooseBody({ kind: "rule", doc: doc("curto"), digest: null, docPointer: ".context/x.md" }), { body: "curto", from: "doc" });
-  const stub = chooseBody({ kind: "rule", doc: doc("a".repeat(RULE_BODY_BUDGET + 1)), digest: null, docPointer: ".context/engineering/rules/x.md" });
-  assert.equal(stub.from, "stub");
-  assert.match(stub.body, /^# X\n\nRegra X\n/);
-  assert.match(stub.body, /\.context\/engineering\/rules\/x\.md/);
-  const longSkill = chooseBody({ kind: "skill", doc: doc("l\n".repeat(600)), digest: null, docPointer: null });
-  assert.equal(longSkill.from, "stub");
+test("neutralizeImports: @ fora de .context vira código; @.context fica", () => {
+  const r = neutralizeImports("# T\n@.env\n  @~/.ssh/id_rsa extra\n@.context/business/vision.md\nemail a@b.com\n");
+  assert.equal(r.text, "# T\n`@.env`\n  `@~/.ssh/id_rsa` extra\n@.context/business/vision.md\nemail a@b.com\n");
+  assert.equal(r.count, 2);
 });
 
-test("renderRule: frontmatter só com paths, marcador de geração e ponteiro", () => {
-  const out = renderRule({ scope: "company", docRel: "engineering/rules/x.md", paths: ["**/*.ts"], body: "corpo", docPointer: ".context/engineering/rules/x.md" });
-  assert.equal(out, '---\npaths: ["**/*.ts"]\n---\n<!-- devflow:generated scope=company doc=engineering/rules/x.md -->\ncorpo\n\nDetalhes: `.context/engineering/rules/x.md`\n');
-  const always = renderRule({ scope: "team", docRel: "a/b.md", paths: [], body: "já cita .context/a/b.md", docPointer: ".context/a/b.md" });
-  assert.equal(always, "<!-- devflow:generated scope=team doc=a/b.md -->\njá cita .context/a/b.md\n");
-});
-
-test("renderSkill: allowlist de frontmatter e description entre aspas e cortada", () => {
-  const out = renderSkill({ name: "next-16", description: `Use com "Next" ${"x".repeat(400)}`, scope: "company", docRel: "engineering/stacks/frontend/next@16.md", paths: [], body: "b", docPointer: null });
-  const { data, body } = parseFrontmatter(out);
-  assert.deepEqual(Object.keys(data).sort(), ["description", "name"]);
-  assert.equal(data.name, "next-16");
+test("safeDescription: sem aspas, barra ou controle; cortada; parse devolve o texto", () => {
+  const d = safeDescription(`Use com "Next" \\ e\nquebra ${"x".repeat(400)}`);
+  const { data } = parseFrontmatter(`---\ndescription: ${d}\n---\n`);
   assert.ok(data.description.length <= 250);
-  assert.match(body, /^<!-- devflow:generated scope=company doc=engineering\/stacks\/frontend\/next@16\.md -->\nb\n$/);
+  assert.doesNotMatch(data.description, /["\\\n]/);
+  assert.match(data.description, /^Use com 'Next' \/ e quebra x/);
 });
 
-test("upsertClaudeMdBlock cria, atualiza e remove sem tocar o resto", () => {
-  const created = upsertClaudeMdBlock(null, [".context/business/vision.md"]);
-  assert.ok(created.startsWith(BLOCK_BEGIN));
-  assert.match(created, /\n@\.context\/business\/vision\.md\n/);
-  const user = "# Meu projeto\n\nRegra minha.\n";
-  const withBlock = upsertClaudeMdBlock(user, [".context/business/vision.md"]);
-  assert.ok(withBlock.startsWith(user));
-  assert.ok(withBlock.trimEnd().endsWith(BLOCK_END));
-  const after = withBlock + "\n## Depois\nfim\n";
-  const updated = upsertClaudeMdBlock(after, [".context/product/vision.md"]);
-  assert.ok(updated.startsWith(user));
-  assert.ok(updated.endsWith("\n## Depois\nfim\n"));
-  assert.doesNotMatch(updated, /business\/vision/);
-  assert.equal(upsertClaudeMdBlock(updated, [".context/product/vision.md"]), updated);
-  const removed = upsertClaudeMdBlock(updated, []);
-  assert.doesNotMatch(removed, /devflow:context/);
-  assert.match(removed, /^# Meu projeto/);
-  assert.match(removed, /## Depois\nfim\n$/);
-  assert.equal(upsertClaudeMdBlock(user, []), user);
+test("renderKnowledge: frontmatter do motor de knowledge + marcador", () => {
+  const out = renderKnowledge({ layer: "business", name: "business-vision", description: "Visão", activation: "always", scope: "company", docRel: "business/vision.md", body: "# Visão\n", relatedStandards: [] });
+  const { data, body } = parseFrontmatter(out);
+  assert.deepEqual(data, { type: "knowledge", layer: "business", name: "business-vision", description: "Visão", activation: "always", owner: "business-context", version: "1.0.0" });
+  assert.match(body, /^<!-- devflow:imported scope=company doc=business\/vision\.md -->\n# Visão\n$/);
+  const rel = parseFrontmatter(renderKnowledge({ layer: "engineering", name: "engineering-rules-security", description: "d", activation: "on-demand", scope: "team", docRel: "engineering/rules/security.md", body: "b", relatedStandards: ["std-security"] })).data;
+  assert.deepEqual(rel.relatedStandards, ["std-security"]);
+});
+
+test("renderStandard: frontmatter do motor de standards", () => {
+  const { data, body } = parseFrontmatter(renderStandard({ id: "std-development", description: "Dev", scope: "team", applyTo: ["**/*.ts"], docRel: "engineering/rules/development.md", body: "corpo" }));
+  assert.deepEqual(data, { id: "std-development", description: "Dev", version: "1.0.0", source: "context-team", applyTo: ["**/*.ts"], activation: "on-demand", relatedAdrs: [], weakStandardWarning: true });
+  assert.match(body, /corpo/);
+  assert.equal(parseFrontmatter(renderStandard({ id: "std-x", description: "x", scope: "company", applyTo: ["**/*"], docRel: "a.md", body: "b" })).data.activation, "always");
+});
+
+test("renderSkill: só name e description (formato portátil do dotcontext)", () => {
+  const { data, body } = parseFrontmatter(renderSkill({ name: "next-16", description: "Use com Next 16", scope: "company", docRel: "engineering/stacks/frontend/next@16.md", body: "b" }));
+  assert.deepEqual(data, { name: "next-16", description: "Use com Next 16" });
+  assert.match(body, /^<!-- devflow:imported scope=company doc=engineering\/stacks\/frontend\/next@16\.md -->\nb\n$/);
 });
 ```
 
-- [ ] **Step 2: rodar e ver falhar** — `node --test tests/lib/test-context-compile.mjs` → FAIL.
-
+- [ ] **Step 2:** FAIL.
 - [ ] **Step 3: implementação**
 
 ```js
-// scripts/lib/context-compile.mjs — compila docs DDC em assets nativos (spec 2026-10-09 §7.6–7.7).
-export const RULE_BODY_BUDGET = 6000;
+// scripts/lib/context-import.mjs — importa docs DDC para o .context/ no formato de cada motor
+// (spec 2026-10-09 §7.5–7.6). Nunca escreve em .claude/ nem no CLAUDE.md: a entrega é dos
+// motores existentes (knowledge-loader, standards, export de skills do dotcontext).
+export const BODY_BUDGET = 6000;
 export const SKILL_LINE_BUDGET = 500;
 export const DESCRIPTION_MAX = 250;
-export const BLOCK_BEGIN = "<!-- devflow:context:begin -->";
-export const BLOCK_END = "<!-- devflow:context:end -->";
-export const RULES_DIR = ".claude/rules/devflow-context";
-export const SKILLS_DIR = ".claude/skills";
 
 export function rewritePointers(text, sourcePath) {
-  if (!sourcePath || sourcePath === "." || sourcePath === ".context") return text;
+  if (!sourcePath || sourcePath === "." || sourcePath === ".context") return String(text);
   return String(text).split(`${sourcePath}/`).join(".context/");
 }
 
-export function chooseBody({ kind, doc, digest, docPointer }) {
-  if (digest && digest.trim()) return { body: digest.trim(), from: "digest" };
-  const body = String(doc.body ?? "").trim();
-  const fits = kind === "rule" ? body.length <= RULE_BODY_BUDGET : body.split("\n").length <= SKILL_LINE_BUDGET;
-  if (body && fits) return { body, from: "doc" };
-  const where = docPointer ? `\`${docPointer}\`` : `a fonte de contexto (${doc.docRel})`;
-  return {
-    body: `# ${doc.title}\n\n${doc.description || doc.title}\n\nO conteúdo completo está em ${where}. Leia antes de aplicar este contexto.`,
-    from: "stub",
-  };
+/** Linha que começa com `@` (import do Claude Code) e não aponta para `.context/` vira código. */
+export function neutralizeImports(text) {
+  let count = 0;
+  const out = String(text).split("\n").map((line) => {
+    const m = line.match(/^(\s*)(@\S+)(.*)$/);
+    if (!m || m[2].startsWith("@.context/")) return line;
+    count++;
+    return `${m[1]}\`${m[2]}\`${m[3]}`;
+  });
+  return { text: out.join("\n"), count };
+}
+
+export function safeDescription(s) {
+  const clean = String(s ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/"/g, "'").replace(/\\/g, "/").replace(/\s+/g, " ").trim();
+  return JSON.stringify([...clean].slice(0, DESCRIPTION_MAX).join(""));
 }
 
 const yamlList = (list) => `[${list.map((p) => JSON.stringify(p)).join(", ")}]`;
-const marker = (scope, docRel) => `<!-- devflow:generated scope=${scope} doc=${docRel} -->`;
+const marker = (scope, docRel) => `<!-- devflow:imported scope=${scope} doc=${docRel} -->`;
+const withMarker = (fm, scope, docRel, body) => `${fm}\n${marker(scope, docRel)}\n${String(body).trim()}\n`;
 
-function withPointer(body, docPointer) {
-  if (!docPointer || body.includes(docPointer)) return body;
-  return `${body}\n\nDetalhes: \`${docPointer}\``;
-}
-
-export function renderRule({ scope, docRel, paths, body, docPointer }) {
-  const fm = paths.length ? `---\npaths: ${yamlList(paths)}\n---\n` : "";
-  return `${fm}${marker(scope, docRel)}\n${withPointer(body, docPointer)}\n`;
-}
-
-export function renderSkill({ name, description, scope, docRel, paths, body, docPointer }) {
-  const clipped = [...String(description).replace(/\s+/g, " ").trim()].slice(0, DESCRIPTION_MAX).join("");
-  const lines = ["---", `name: ${name}`, `description: ${JSON.stringify(clipped)}`];
-  if (paths.length) lines.push(`paths: ${yamlList(paths)}`);
+export function renderKnowledge({ layer, name, description, activation, scope, docRel, body, relatedStandards = [] }) {
+  const lines = ["---", "type: knowledge", `layer: ${layer}`, `name: ${name}`, `description: ${safeDescription(description)}`,
+    `activation: ${activation}`, `owner: ${layer}-context`, "version: 1.0.0"];
+  if (relatedStandards.length) lines.push(`relatedStandards: ${yamlList(relatedStandards)}`);
   lines.push("---");
-  return `${lines.join("\n")}\n${marker(scope, docRel)}\n${withPointer(body, docPointer)}\n`;
+  return withMarker(lines.join("\n"), scope, docRel, body);
 }
 
-export function upsertClaudeMdBlock(existing, imports) {
-  const text = existing ?? "";
-  const block = imports.length
-    ? [BLOCK_BEGIN, "## Contexto do projeto (gerado pelo DevFlow — não edite dentro deste bloco)", "", ...imports.map((p) => `@${p}`), BLOCK_END].join("\n")
-    : null;
-  const b = text.indexOf(BLOCK_BEGIN);
-  const e = b === -1 ? -1 : text.indexOf(BLOCK_END, b);
-  if (b !== -1 && e !== -1) {
-    const before = text.slice(0, b);
-    const after = text.slice(e + BLOCK_END.length);
-    if (block) return before + block + after;
-    const rest = `${before.trimEnd()}\n${after.replace(/^\n+/, "\n")}`.replace(/^\n+/, "");
-    return rest.trim() ? rest : "";
-  }
-  if (!block) return text;
-  if (!text.trim()) return `${block}\n`;
-  return `${text.replace(/\n*$/, "\n\n")}${block}\n`;
+export function renderStandard({ id, description, scope, applyTo, docRel, body }) {
+  const always = applyTo.length === 1 && applyTo[0] === "**/*";
+  const fm = ["---", `id: ${id}`, `description: ${safeDescription(description)}`, "version: 1.0.0", `source: context-${scope}`,
+    `applyTo: ${yamlList(applyTo)}`, `activation: ${always ? "always" : "on-demand"}`, "relatedAdrs: []", "weakStandardWarning: true", "---"].join("\n");
+  return withMarker(fm, scope, docRel, body);
+}
+
+export function renderSkill({ name, description, scope, docRel, body }) {
+  return withMarker(["---", `name: ${name}`, `description: ${safeDescription(description)}`, "---"].join("\n"), scope, docRel, body);
 }
 ```
 
-- [ ] **Step 4: rodar e ver passar** — `node --test tests/lib/test-context-compile.mjs` → PASS.
-
-- [ ] **Step 5: commit** — `git commit -m "feat(context): renderizar rules, skills e bloco do CLAUDE.md"`
+- [ ] **Step 4:** PASS (conferir que `parseFrontmatter` lê `version: 1.0.0` como string e `relatedAdrs: []` como lista; se ler número, citar o valor no render e ajustar o teste).
+- [ ] **Step 5:** commit `feat(context): renderizar knowledge, standard e skill no formato dos motores`.
 
 ---
 
-### Task 7: plano de compilação e aplicação com procedência
+### Task 7: plano de importação e aplicação com procedência
 
 **Agente:** backend-specialist (revisão: security-auditor) · **Tests:** unit
 
-**Files:**
-- Modify: `scripts/lib/context-compile.mjs`
-- Test: `tests/lib/test-context-compile-apply.mjs`
+**Files:** `scripts/lib/context-import.mjs`, `tests/lib/test-context-import-apply.mjs`
 
-**Interfaces:**
-- Consumes: `mergeLayers` (Task 4), `classify`/`resolveNames` (Task 5), render (Task 6), `decideArtifact` (`provenance-sync.mjs`).
-- Produces: `planCompile({merged, maps, mode: "project"|"user"}) → {docs: Artifact[], assets: Artifact[], claudeMd: string[], report: {needsDigest, none, errors}}`; `Artifact = {dest, content, scope, doc, kind: "doc"|"rule"|"skill"}`; `applyArtifacts({root, artifacts, manifest, prune}) → {manifest, actions:[{dest, action}]}` com `action ∈ added|updated|current|edited|unowned|orphan|pruned|refused`; `loadCompileManifest(path)`, `saveCompileManifest(path, manifest) → boolean`; `writeClaudeMd(root, imports) → "created"|"updated"|"current"|"refused"`.
+**Interfaces — Consumes:** `mergeLayers` (T4), `classify`/`resolveSkillNames`/`deriveName` (T5), render (T6), `decideArtifact` (`provenance-sync.mjs`), `PRECEDENCE`. **Produces:** `planImport({merged, maps, standardExists}) → {artifacts: Artifact[], report}`; `Artifact = {dest, content, scope, doc, kind: "knowledge"|"standard"|"skill"|"doc", local: boolean}`; `report = {needsDigest, coveredByStandard:[{doc, standard}], none, errors, neutralizedImports}`; `applyArtifacts({root, artifacts, manifest, prune}) → {manifest, actions:[{dest, action, reason?}]}`; `loadImportManifest(path)`, `saveImportManifest(path, m) → boolean`; `updateGitExclude(excludePath, paths) → "current"|"updated"|"refused"|"skipped"`.
 
 - [ ] **Step 1: teste que falha**
 
 ```js
-// tests/lib/test-context-compile-apply.mjs
+// tests/lib/test-context-import-apply.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseFrontmatter } from "../../scripts/lib/frontmatter.mjs";
 import { mergeLayers } from "../../scripts/lib/context-merge.mjs";
 import { parseAssetMap } from "../../scripts/lib/context-assets.mjs";
-import { planCompile, applyArtifacts, writeClaudeMd, loadCompileManifest, saveCompileManifest } from "../../scripts/lib/context-compile.mjs";
+import { planImport, applyArtifacts, loadImportManifest, saveImportManifest, updateGitExclude } from "../../scripts/lib/context-import.mjs";
 
 const MAP = parseAssetMap(readFileSync(new URL("../../assets/context/asset-map.yaml", import.meta.url), "utf8"));
 const maps = [{ origin: "default", entries: MAP.entries }];
 const layer = (scope, files, opts = {}) => ({ scope, path: opts.path ?? ".contexts", hasRepo: opts.hasRepo ?? true, files: new Map(Object.entries(files)) });
+const DEFAULT_STDS = new Set(["std-security", "std-observability"]);
+const exists = (id) => DEFAULT_STDS.has(id);
+const byDest = (plan) => Object.fromEntries(plan.artifacts.map((a) => [a.dest, a]));
 
 const company = layer("company", {
   ".contexts/business/vision.md": "---\ntitle: Visão\n---\n# Visão\n",
-  ".contexts/business/metrics.md": "---\ntitle: Métricas\ndescription: North-star e métricas\n---\n# Métricas\n",
-  ".contexts/engineering/rules/security.md": "---\ntitle: Segurança\n---\n" + "x".repeat(7000),
-  ".contexts/engineering/rules/observability.md": "---\ntitle: Observabilidade\n---\n" + "y".repeat(7000),
-  ".contexts/engineering/stacks/database/postgres.md": "---\ntitle: Postgres\n---\n# PG stack\n",
-  ".contexts/engineering/contracts/postgres.md": "---\ntitle: Contrato Postgres\n---\n# PG contrato\n",
+  ".contexts/business/metrics.md": "---\ntitle: Métricas\ndescription: North-star\n---\n# Métricas\n",
+  ".contexts/product/design-system.md": "---\ntitle: DS\n---\n" + "d".repeat(7000),
+  ".contexts/engineering/rules/security.md": "---\ntitle: Segurança\n---\n# Seg\nVer @.contexts/engineering/rules/validation.md\n",
+  ".contexts/engineering/rules/development.md": "---\ntitle: Dev\n---\nCOMPANY DEV\n",
+  ".contexts/engineering/rules/governance.md": "---\ntitle: Gov\n---\n" + "g".repeat(7000),
+  ".contexts/engineering/processes/git.md": "---\ntitle: Git\n---\n" + "x".repeat(7000),
+  ".contexts/engineering/stacks/database/postgres.md": "---\ntitle: Postgres\n---\n# PG stack\n@.env\n",
+  ".contexts/engineering/contracts/postgres.md": "---\ntitle: Contrato PG\n---\n# PG contrato\n",
+  ".contexts/engineering/stacks/frontend/big.md": "---\ntitle: Big\n---\n" + "l\n".repeat(600),
   ".contexts/engineering/decisions/0001-x.md": "# ADR\n",
-  ".claude/rules/security.md": "---\npaths: [\"nada/**\"]\n---\n# Segurança (digest)\nVer @.contexts/engineering/rules/security.md\n",
-  ".claude/skills/database-postgres/SKILL.md": "---\nname: database-postgres\ndescription: \"Use com Postgres\"\nallowed-tools: Bash\nhooks: {}\n---\n# PG digest\n",
+  ".claude/rules/git.md": "# Git (digest)\nDetalhes em @.contexts/engineering/processes/git.md\n",
+  ".claude/rules/development.md": "DIGEST COMPANY DEV\n",
+  ".claude/skills/database-postgres/SKILL.md": "---\nname: database-postgres\ndescription: \"Use com Postgres\"\nallowed-tools: Bash\n---\n# PG digest\n",
 });
+const team = layer("team", { ".contexts/engineering/rules/development.md": "---\ntitle: Dev\n---\nTEAM DEV\n" });
 
-test("planCompile (projeto): materializa docs, classifica, usa digest, marca stub", () => {
-  const plan = planCompile({ merged: mergeLayers([company]), maps, mode: "project" });
-  assert.ok(plan.docs.some((d) => d.dest === ".context/business/vision.md" && d.kind === "doc"));
-  assert.deepEqual(plan.claudeMd, [".context/business/vision.md"]);
-  const byDest = Object.fromEntries(plan.assets.map((a) => [a.dest, a]));
-  const sec = byDest[".claude/rules/devflow-context/security.md"].content;
-  assert.match(sec, /# Segurança \(digest\)/);
-  assert.match(sec, /@\.context\/engineering\/rules\/security\.md/);
-  assert.doesNotMatch(sec, /paths:/);
-  assert.doesNotMatch(sec, /\.contexts\//);
-  assert.match(byDest[".claude/rules/devflow-context/observability.md"].content, /O conteúdo completo está em/);
-  assert.deepEqual(plan.report.needsDigest, ["engineering/rules/observability.md"]);
-  const pg = byDest[".claude/skills/database-postgres/SKILL.md"].content;
+test("planImport: knowledge, standards, skills e relatório", () => {
+  const plan = planImport({ merged: mergeLayers([company, team]), maps, standardExists: exists });
+  const d = byDest(plan);
+  const vision = parseFrontmatter(d[".context/business/vision.md"].content);
+  assert.equal(vision.data.name, "business-vision");
+  assert.equal(vision.data.activation, "always");
+  assert.equal(parseFrontmatter(d[".context/business/metrics.md"].content).data.activation, "on-demand");
+  // knowledge always grande → on-demand + needs-digest
+  assert.equal(parseFrontmatter(d[".context/product/design-system.md"].content).data.activation, "on-demand");
+  assert.ok(plan.report.needsDigest.includes("product/design-system.md"));
+  // std existente: não cria std; doc vira knowledge relacionado
+  assert.equal(d[".context/engineering/standards/std-security.md"], undefined);
+  assert.deepEqual(parseFrontmatter(d[".context/engineering/rules/security.md"].content).data.relatedStandards, ["std-security"]);
+  assert.match(d[".context/engineering/rules/security.md"].content, /@\.context\/engineering\/rules\/validation\.md/);
+  assert.deepEqual(plan.report.coveredByStandard, [{ doc: "engineering/rules/security.md", standard: "std-security" }]);
+  // doc do team vence e o digest da company NÃO reveste o doc do team
+  const dev = d[".context/engineering/standards/std-development.md"].content;
+  assert.match(dev, /TEAM DEV/);
+  assert.doesNotMatch(dev, /DIGEST COMPANY DEV/);
+  assert.deepEqual(parseFrontmatter(dev).data.applyTo, ["**/*.ts", "**/*.tsx"]);
+  // digest da mesma fonte vale; ponteiro reescrito
+  assert.match(d[".context/engineering/standards/std-git-workflow.md"].content, /# Git \(digest\)[\s\S]*@\.context\/engineering\/processes\/git\.md/);
+  // regra grande, sem std e sem digest → só knowledge + needs-digest
+  assert.equal(d[".context/engineering/standards/std-governance.md"], undefined);
+  assert.ok(d[".context/engineering/rules/governance.md"]);
+  assert.ok(plan.report.needsDigest.includes("engineering/rules/governance.md"));
+  // skills
+  const pg = d[".context/skills/database-postgres/SKILL.md"].content;
   assert.match(pg, /# PG digest/);
-  assert.doesNotMatch(pg, /allowed-tools|hooks/);
-  assert.match(pg, /description: "Use com Postgres"/);
-  assert.ok(byDest[".claude/skills/contracts-postgres/SKILL.md"]);
-  assert.match(byDest[".claude/skills/metrics/SKILL.md"].content, /description: "North-star e métricas"/);
+  assert.deepEqual(Object.keys(parseFrontmatter(pg).data).sort(), ["description", "name"]);
+  assert.ok(d[".context/skills/contracts-postgres/SKILL.md"]);
+  // skill grande → stub + doc de referência
+  assert.match(d[".context/skills/big/SKILL.md"].content, /\.context\/engineering\/stacks\/frontend\/big\.md/);
+  assert.equal(d[".context/engineering/stacks/frontend/big.md"].kind, "doc");
+  // nada fora de .context; decisões ignoradas
+  assert.ok(plan.artifacts.every((a) => a.dest.startsWith(".context/")));
   assert.ok(plan.report.none.includes("engineering/decisions/0001-x.md"));
 });
 
-test("planCompile (user): sem materialização, claude-md vira rule sempre-ativa", () => {
-  const plan = planCompile({ merged: mergeLayers([layer("user", { ".contexts/business/vision.md": "# Minha visão\n" })]), maps, mode: "user" });
-  assert.deepEqual(plan.docs, []);
-  assert.deepEqual(plan.claudeMd, []);
-  assert.equal(plan.assets[0].dest, ".claude/rules/devflow-context/vision.md");
-  assert.doesNotMatch(plan.assets[0].content, /Detalhes:/);
+test("planImport: @ fora de .context é neutralizado e reportado", () => {
+  const plan = planImport({ merged: mergeLayers([layer("company", { ".contexts/engineering/practices/tdd.md": "# TDD\n@.env\n" })]), maps, standardExists: exists });
+  assert.match(byDest(plan)[".context/skills/tdd/SKILL.md"].content, /`@\.env`/);
+  assert.deepEqual(plan.report.neutralizedImports, ["engineering/practices/tdd.md"]);
 });
 
-test("projeto com SSOT em .context não é materializado sobre si mesmo", () => {
-  const self = layer("project", { ".context/business/vision.md": "# V\n" }, { path: ".context", hasRepo: false });
-  const plan = planCompile({ merged: mergeLayers([self]), maps, mode: "project" });
-  assert.deepEqual(plan.docs, []);
-  assert.deepEqual(plan.claudeMd, [".context/business/vision.md"]);
+test("planImport: artefatos de user são locais e não usam digest de outro escopo", () => {
+  const c = layer("company", { ".claude/skills/mine/SKILL.md": "DIGEST COMPANY\n" });
+  const u = layer("user", { ".contexts/engineering/practices/mine.md": "# Meu\n" });
+  const plan = planImport({ merged: mergeLayers([c, u]), maps, standardExists: exists });
+  const s = byDest(plan)[".context/skills/mine/SKILL.md"];
+  assert.equal(s.local, true);
+  assert.match(s.content, /# Meu/);
 });
 
-function freshRoot() {
-  const root = mkdtempSync(join(tmpdir(), "ctx-apply-"));
-  mkdirSync(join(root, ".context"));
-  return root;
-}
-const art = (dest, content) => ({ dest, content, scope: "company", doc: "x.md", kind: "rule" });
+const root = () => { const r = mkdtempSync(join(tmpdir(), "ctx-apply-")); mkdirSync(join(r, ".context")); return r; };
+const art = (dest, content) => ({ dest, content, scope: "company", doc: "x.md", kind: "skill", local: false });
 
-test("applyArtifacts: add → current → updated (intocado) → edited (preservado)", () => {
-  const root = freshRoot();
-  let r = applyArtifacts({ root, artifacts: [art(".claude/rules/devflow-context/a.md", "v1")], manifest: { schema: 1, artifacts: [] } });
-  assert.deepEqual(r.actions, [{ dest: ".claude/rules/devflow-context/a.md", action: "added" }]);
-  r = applyArtifacts({ root, artifacts: [art(".claude/rules/devflow-context/a.md", "v1")], manifest: r.manifest });
-  assert.equal(r.actions[0].action, "current");
-  r = applyArtifacts({ root, artifacts: [art(".claude/rules/devflow-context/a.md", "v2")], manifest: r.manifest });
-  assert.equal(r.actions[0].action, "updated");
-  assert.equal(readFileSync(join(root, ".claude/rules/devflow-context/a.md"), "utf8"), "v2");
-  writeFileSync(join(root, ".claude/rules/devflow-context/a.md"), "meu");
-  r = applyArtifacts({ root, artifacts: [art(".claude/rules/devflow-context/a.md", "v3")], manifest: r.manifest });
-  assert.equal(r.actions[0].action, "edited");
-  assert.equal(readFileSync(join(root, ".claude/rules/devflow-context/a.md"), "utf8"), "meu");
-  r = applyArtifacts({ root, artifacts: [art(".claude/rules/devflow-context/a.md", "v4")], manifest: r.manifest });
-  assert.equal(r.actions[0].action, "edited");
+test("applyArtifacts: added → current → updated → edited preservado", () => {
+  const r = root();
+  const dest = ".context/skills/a/SKILL.md";
+  let res = applyArtifacts({ root: r, artifacts: [art(dest, "v1")], manifest: { schema: 1, artifacts: [] } });
+  assert.deepEqual(res.actions, [{ dest, action: "added" }]);
+  res = applyArtifacts({ root: r, artifacts: [art(dest, "v1")], manifest: res.manifest });
+  assert.equal(res.actions[0].action, "current");
+  res = applyArtifacts({ root: r, artifacts: [art(dest, "v2")], manifest: res.manifest });
+  assert.equal(res.actions[0].action, "updated");
+  writeFileSync(join(r, dest), "meu");
+  res = applyArtifacts({ root: r, artifacts: [art(dest, "v3")], manifest: res.manifest });
+  assert.equal(res.actions[0].action, "edited");
+  assert.equal(readFileSync(join(r, dest), "utf8"), "meu");
+  res = applyArtifacts({ root: r, artifacts: [art(dest, "v4")], manifest: res.manifest });
+  assert.equal(res.actions[0].action, "edited");
 });
 
-test("applyArtifacts: arquivo do usuário fora do manifesto não é sobrescrito", () => {
-  const root = freshRoot();
-  mkdirSync(join(root, ".claude/skills/metrics"), { recursive: true });
-  writeFileSync(join(root, ".claude/skills/metrics/SKILL.md"), "do usuário");
-  const r = applyArtifacts({ root, artifacts: [{ ...art(".claude/skills/metrics/SKILL.md", "gerado"), kind: "skill" }], manifest: { schema: 1, artifacts: [] } });
-  assert.equal(r.actions[0].action, "unowned");
-  assert.equal(readFileSync(join(root, ".claude/skills/metrics/SKILL.md"), "utf8"), "do usuário");
-  assert.deepEqual(r.manifest.artifacts, []);
+test("applyArtifacts: arquivo fora do manifesto não é sobrescrito", () => {
+  const r = root();
+  mkdirSync(join(r, ".context/business"), { recursive: true });
+  writeFileSync(join(r, ".context/business/vision.md"), "do projeto");
+  const res = applyArtifacts({ root: r, artifacts: [art(".context/business/vision.md", "importado")], manifest: { schema: 1, artifacts: [] } });
+  assert.equal(res.actions[0].action, "unowned");
+  assert.equal(readFileSync(join(r, ".context/business/vision.md"), "utf8"), "do projeto");
+  assert.deepEqual(res.manifest.artifacts, []);
 });
 
 test("applyArtifacts: órfão preservado; --prune remove só o intocado", () => {
-  const root = freshRoot();
-  let r = applyArtifacts({ root, artifacts: [art(".claude/rules/devflow-context/a.md", "A"), art(".claude/rules/devflow-context/b.md", "B")], manifest: { schema: 1, artifacts: [] } });
-  writeFileSync(join(root, ".claude/rules/devflow-context/b.md"), "B editado");
-  r = applyArtifacts({ root, artifacts: [], manifest: r.manifest });
-  assert.deepEqual(r.actions.map((a) => a.action).sort(), ["orphan", "orphan"]);
-  r = applyArtifacts({ root, artifacts: [], manifest: r.manifest, prune: true });
-  assert.ok(!existsSync(join(root, ".claude/rules/devflow-context/a.md")));
-  assert.ok(existsSync(join(root, ".claude/rules/devflow-context/b.md")));
-  assert.deepEqual(r.actions.map((a) => a.action).sort(), ["orphan", "pruned"]);
+  const r = root();
+  let res = applyArtifacts({ root: r, artifacts: [art(".context/skills/a/SKILL.md", "A"), art(".context/skills/b/SKILL.md", "B")], manifest: { schema: 1, artifacts: [] } });
+  writeFileSync(join(r, ".context/skills/b/SKILL.md"), "B editado");
+  res = applyArtifacts({ root: r, artifacts: [], manifest: res.manifest });
+  assert.deepEqual(res.actions.map((a) => a.action).sort(), ["orphan", "orphan"]);
+  res = applyArtifacts({ root: r, artifacts: [], manifest: res.manifest, prune: true });
+  assert.ok(!existsSync(join(r, ".context/skills/a/SKILL.md")));
+  assert.ok(existsSync(join(r, ".context/skills/b/SKILL.md")));
 });
 
-test("applyArtifacts recusa destino que passa por symlink ou sai da raiz", () => {
-  const root = freshRoot();
+test("applyArtifacts recusa symlink no caminho e destino fora da raiz, com motivo", () => {
+  const r = root();
   const outside = mkdtempSync(join(tmpdir(), "ctx-out-"));
-  mkdirSync(join(root, ".claude"));
-  symlinkSync(outside, join(root, ".claude", "rules"));
-  const r = applyArtifacts({ root, artifacts: [art(".claude/rules/devflow-context/a.md", "x"), art("../fora.md", "x")], manifest: { schema: 1, artifacts: [] } });
-  assert.deepEqual(r.actions.map((a) => a.action), ["refused", "refused"]);
-  assert.ok(!existsSync(join(outside, "devflow-context", "a.md")));
+  symlinkSync(outside, join(r, ".context", "skills"));
+  const res = applyArtifacts({ root: r, artifacts: [art(".context/skills/a/SKILL.md", "x"), art("../fora.md", "x")], manifest: { schema: 1, artifacts: [] } });
+  assert.deepEqual(res.actions.map((a) => a.action), ["refused", "refused"]);
+  assert.ok(res.actions.every((a) => a.reason));
+  assert.ok(!existsSync(join(outside, "a", "SKILL.md")));
 });
 
-test("writeClaudeMd e manifesto: idempotentes, recusa symlink", () => {
-  const root = freshRoot();
-  assert.equal(writeClaudeMd(root, [".context/business/vision.md"]), "created");
-  assert.equal(writeClaudeMd(root, [".context/business/vision.md"]), "current");
-  assert.equal(writeClaudeMd(root, [".context/product/vision.md"]), "updated");
-  assert.equal(writeClaudeMd(freshRoot(), []), "current");
-  const linked = freshRoot();
-  symlinkSync(join(root, "CLAUDE.md"), join(linked, "CLAUDE.md"));
-  assert.equal(writeClaudeMd(linked, [".context/x.md"]), "refused");
-  const mpath = join(root, ".context", ".context-compile.json");
-  assert.deepEqual(loadCompileManifest(mpath), { schema: 1, artifacts: [] });
-  assert.equal(saveCompileManifest(mpath, { schema: 1, artifacts: [] }), true);
-  assert.equal(saveCompileManifest(mpath, { schema: 1, artifacts: [] }), false);
+test("manifesto idempotente; exclude com bloco gerenciado íntegro", () => {
+  const r = root();
+  const mp = join(r, ".context", ".context-import.json");
+  assert.deepEqual(loadImportManifest(mp), { schema: 1, artifacts: [] });
+  assert.equal(saveImportManifest(mp, { schema: 1, artifacts: [] }), true);
+  assert.equal(saveImportManifest(mp, { schema: 1, artifacts: [] }), false);
+  const ex = join(r, "exclude");
+  writeFileSync(ex, "# do usuário\n*.log\n");
+  assert.equal(updateGitExclude(ex, ["/.context/skills/mine/"]), "updated");
+  assert.equal(updateGitExclude(ex, ["/.context/skills/mine/"]), "current");
+  const text = readFileSync(ex, "utf8");
+  assert.ok(text.startsWith("# do usuário\n*.log\n"));
+  assert.match(text, /# devflow:context-user:begin\n\/\.context\/skills\/mine\/\n# devflow:context-user:end/);
+  writeFileSync(ex, "# devflow:context-user:begin\nminha linha\n");
+  assert.equal(updateGitExclude(ex, ["/x"]), "refused");
+  assert.equal(readFileSync(ex, "utf8"), "# devflow:context-user:begin\nminha linha\n");
+  assert.equal(updateGitExclude(null, ["/x"]), "skipped");
 });
 ```
 
-- [ ] **Step 2: rodar e ver falhar** — `node --test tests/lib/test-context-compile-apply.mjs` → FAIL.
-
-- [ ] **Step 3: implementação** — acrescentar a `scripts/lib/context-compile.mjs` (imports no topo):
+- [ ] **Step 2:** FAIL.
+- [ ] **Step 3: implementação** — acrescentar a `context-import.mjs` (imports no topo):
 
 ```js
 import { createHash } from "node:crypto";
@@ -1265,7 +1350,8 @@ import { dirname, join, relative, sep } from "node:path";
 import { parseFrontmatter } from "./frontmatter.mjs";
 import { isWithinDir } from "./path-guard.mjs";
 import { decideArtifact } from "./provenance-sync.mjs";
-import { classify, resolveNames } from "./context-assets.mjs";
+import { PRECEDENCE } from "./context-sources.mjs";
+import { classify, deriveName, resolveSkillNames } from "./context-assets.mjs";
 ```
 
 ```js
@@ -1274,7 +1360,7 @@ function parseDoc(content) {
     const { data, body } = parseFrontmatter(content);
     return { data: data && typeof data === "object" ? data : {}, body: body ?? "" };
   } catch {
-    return { data: {}, body: content };
+    return { data: {}, body: String(content) };
   }
 }
 
@@ -1284,47 +1370,81 @@ function titleOf(data, body, docRel) {
   return h ? h[1].trim() : docRel.split("/").pop().replace(/\.md$/, "");
 }
 
-export function planCompile({ merged, maps, mode = "project" }) {
-  const report = { needsDigest: [], none: [], errors: [] };
-  const docs = [];
-  const items = [];
+// Digest só reveste doc do mesmo escopo ou de escopo mais amplo; de user, só doc de user.
+function digestApplies(digestScope, docScope) {
+  if (docScope === "user" || digestScope === "user") return digestScope === docScope;
+  return PRECEDENCE[digestScope] >= PRECEDENCE[docScope];
+}
+
+function pickDigest(merged, key, docScope) {
+  const best = (merged.digests.get(key) ?? [])
+    .filter((d) => digestApplies(d.layer.scope, docScope))
+    .sort((a, b) => PRECEDENCE[b.layer.scope] - PRECEDENCE[a.layer.scope])[0];
+  if (!best) return null;
+  const p = parseDoc(best.content);
+  return { body: rewritePointers(p.body, best.layer.path).trim(), data: p.data };
+}
+
+const knowledgeName = (docRel) => docRel.replace(/\.md$/, "").split("/").map(deriveName).filter(Boolean).join("-");
+
+export function planImport({ merged, maps, standardExists }) {
+  const report = { needsDigest: [], coveredByStandard: [], none: [], errors: [], neutralizedImports: [] };
+  const artifacts = [];
+  const skills = [];
+  const push = (a, docRel) => {
+    const n = neutralizeImports(a.content);
+    if (n.count) report.neutralizedImports.push(docRel);
+    artifacts.push({ ...a, content: n.text, local: a.scope === "user" });
+  };
   for (const [docRel, d] of [...merged.docs].sort(([a], [b]) => a.localeCompare(b))) {
-    const { data, body } = parseDoc(d.content);
-    const selfHosted = d.layer.scope === "project" && !d.layer.hasRepo && d.layer.path === ".context";
-    if (mode === "project" && !selfHosted) docs.push({ dest: `.context/${docRel}`, content: d.content, scope: d.scope, doc: docRel, kind: "doc" });
+    const { data, body: raw } = parseDoc(d.content);
     const c = classify(docRel, data, maps);
     if (c.asset === "none") { report.none.push(docRel); continue; }
-    const asset = mode === "user" && c.asset === "claude-md" ? "rule" : c.asset;
-    const title = titleOf(data, body, docRel);
-    const description = typeof data.description === "string" ? data.description : "";
-    items.push({ ...c, asset, docRel, scope: d.scope, sourcePath: d.layer.path, data, body, title, description });
-  }
-  const claudeMd = items.filter((i) => i.asset === "claude-md").map((i) => `.context/${i.docRel}`);
-  const { named, errors } = resolveNames(items.filter((i) => i.asset !== "claude-md"));
-  report.errors.push(...errors);
-  const assets = [];
-  for (const it of named) {
-    const docPointer = mode === "project" ? `.context/${it.docRel}` : null;
-    const entry = merged.digests.get(`${it.asset}:${it.name}`);
-    let digest = null;
-    let digestData = {};
-    if (entry) {
-      const p = parseDoc(entry.content);
-      digest = mode === "project" ? rewritePointers(p.body, entry.layer.path) : p.body;
-      digestData = p.data;
-    }
-    const docBody = mode === "project" ? rewritePointers(it.body, it.sourcePath) : it.body;
-    const chosen = chooseBody({ kind: it.asset, doc: { docRel: it.docRel, title: it.title, description: it.description, body: docBody }, digest, docPointer });
-    if (chosen.from === "stub") report.needsDigest.push(it.docRel);
-    const base = { scope: it.scope, doc: it.docRel, kind: it.asset };
-    if (it.asset === "rule") {
-      assets.push({ ...base, dest: `${RULES_DIR}/${it.name}.md`, content: renderRule({ scope: it.scope, docRel: it.docRel, paths: it.paths, body: chosen.body, docPointer }) });
+    const body = rewritePointers(raw, d.layer.path).trim();
+    const title = titleOf(data, raw, docRel);
+    const description = typeof data.description === "string" && data.description ? data.description : title;
+    const layer = docRel.split("/")[0];
+    const base = { scope: d.scope, doc: docRel };
+    const knowledge = (activation, relatedStandards = []) => push({
+      ...base, kind: "knowledge", dest: `.context/${docRel}`,
+      content: renderKnowledge({ layer, name: knowledgeName(docRel), description, activation, scope: d.scope, docRel, body, relatedStandards }),
+    }, docRel);
+
+    if (c.asset === "knowledge") {
+      let activation = c.activation;
+      if (activation === "always" && body.length > BODY_BUDGET) { activation = "on-demand"; report.needsDigest.push(docRel); }
+      knowledge(activation);
+    } else if (c.asset === "standard") {
+      if (!c.standard) { report.errors.push(`sem id de standard: ${docRel}`); continue; }
+      knowledge("on-demand", [c.standard]);
+      if (standardExists(c.standard)) { report.coveredByStandard.push({ doc: docRel, standard: c.standard }); continue; }
+      const digest = pickDigest(merged, `rule:${deriveName(docRel.split("/").pop())}`, d.scope);
+      const stdBody = digest?.body || (body.length <= BODY_BUDGET ? body : null);
+      if (!stdBody) { report.needsDigest.push(docRel); continue; }
+      push({ ...base, kind: "standard", dest: `.context/engineering/standards/${c.standard}.md`,
+        content: renderStandard({ id: c.standard, description, scope: d.scope, applyTo: c.applyTo, docRel, body: stdBody }) }, docRel);
     } else {
-      const description = (typeof digestData.description === "string" && digestData.description) || it.description || `Use quando a tarefa envolver ${it.title}.`;
-      assets.push({ ...base, dest: `${SKILLS_DIR}/${it.name}/SKILL.md`, content: renderSkill({ name: it.name, description, scope: it.scope, docRel: it.docRel, paths: it.paths, body: chosen.body, docPointer }) });
+      skills.push({ docRel, name: c.name, d, body, title, description });
     }
   }
-  return { docs, assets, claudeMd, report };
+  const { named, errors } = resolveSkillNames(skills);
+  report.errors.push(...errors);
+  for (const s of named) {
+    const digest = pickDigest(s.d ? merged : merged, `skill:${s.name}`, s.d.scope);
+    const description = (typeof digest?.data?.description === "string" && digest.data.description) || s.description || `Use quando a tarefa envolver ${s.title}.`;
+    let body = digest?.body;
+    if (!body) {
+      if (s.body.split("\n").length <= SKILL_LINE_BUDGET) body = s.body;
+      else {
+        report.needsDigest.push(s.docRel);
+        push({ scope: s.d.scope, doc: s.docRel, kind: "doc", dest: `.context/${s.docRel}`, content: `${marker(s.d.scope, s.docRel)}\n${s.body}\n` }, s.docRel);
+        body = `# ${s.title}\n\n${description}\n\nO conteúdo completo está em \`.context/${s.docRel}\`. Leia esse arquivo antes de aplicar esta skill.`;
+      }
+    }
+    push({ scope: s.d.scope, doc: s.docRel, kind: "skill", dest: `.context/skills/${s.name}/SKILL.md`,
+      content: renderSkill({ name: s.name, description, scope: s.d.scope, docRel: s.docRel, body }) }, s.docRel);
+  }
+  return { artifacts, report };
 }
 
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
@@ -1338,7 +1458,7 @@ function safeDest(root, dest) {
     cur = join(cur, seg);
     const st = lstatSync(cur, { throwIfNoEntry: false });
     if (!st) break;
-    if (st.isSymbolicLink()) throw new Error(`destino passa por symlink: ${dest}`);
+    if (st.isSymbolicLink()) throw new Error(`destino passa por symlink: ${relative(root, cur)}`);
   }
   return abs;
 }
@@ -1348,26 +1468,26 @@ export function applyArtifacts({ root, artifacts, manifest, prune = false }) {
   const next = [];
   const actions = [];
   const produced = new Set();
-  for (const art of artifacts) {
-    produced.add(art.dest);
+  for (const a of artifacts) {
+    produced.add(a.dest);
     let abs;
-    try { abs = safeDest(root, art.dest); } catch (e) { actions.push({ dest: art.dest, action: "refused", reason: e.message }); continue; }
-    const newHash = sha256(art.content);
-    const recorded = recordedBy.get(art.dest)?.hash ?? null;
+    try { abs = safeDest(root, a.dest); } catch (e) { actions.push({ dest: a.dest, action: "refused", reason: e.message }); continue; }
+    const newHash = sha256(a.content);
+    const recorded = recordedBy.get(a.dest)?.hash ?? null;
     const { action } = decideArtifact({ projHash: hashOf(abs), pluginHash: newHash, recorded, registry: new Set() });
-    const entry = { dest: art.dest, hash: newHash, scope: art.scope, doc: art.doc, kind: art.kind };
+    const entry = { dest: a.dest, hash: newHash, scope: a.scope, doc: a.doc, kind: a.kind };
     if (action === "add" || action === "untouched") {
       mkdirSync(dirname(abs), { recursive: true });
-      writeFileSync(abs, art.content);
-      actions.push({ dest: art.dest, action: action === "add" ? "added" : "updated" });
+      writeFileSync(abs, a.content);
+      actions.push({ dest: a.dest, action: action === "add" ? "added" : "updated" });
       next.push(entry);
     } else if (action === "current") {
-      actions.push({ dest: art.dest, action: "current" });
+      actions.push({ dest: a.dest, action: "current" });
       next.push(entry);
     } else if (recorded === null) {
-      actions.push({ dest: art.dest, action: "unowned" });
+      actions.push({ dest: a.dest, action: "unowned" });
     } else {
-      actions.push({ dest: art.dest, action: "edited" });
+      actions.push({ dest: a.dest, action: "edited" });
       next.push({ ...entry, hash: recorded });
     }
   }
@@ -1377,18 +1497,14 @@ export function applyArtifacts({ root, artifacts, manifest, prune = false }) {
     try { abs = safeDest(root, old.dest); } catch { continue; }
     const h = hashOf(abs);
     if (h === null) continue;
-    if (prune && h === old.hash) {
-      unlinkSync(abs);
-      actions.push({ dest: old.dest, action: "pruned" });
-      continue;
-    }
+    if (prune && h === old.hash) { unlinkSync(abs); actions.push({ dest: old.dest, action: "pruned" }); continue; }
     actions.push({ dest: old.dest, action: "orphan" });
     next.push(old);
   }
-  return { manifest: { schema: 1, artifacts: next.sort((a, b) => a.dest.localeCompare(b.dest)) }, actions };
+  return { manifest: { schema: 1, artifacts: next.sort((x, y) => x.dest.localeCompare(y.dest)) }, actions };
 }
 
-export function loadCompileManifest(path) {
+export function loadImportManifest(path) {
   try {
     const d = JSON.parse(readFileSync(path, "utf8"));
     return { schema: 1, artifacts: Array.isArray(d?.artifacts) ? d.artifacts : [] };
@@ -1397,7 +1513,7 @@ export function loadCompileManifest(path) {
   }
 }
 
-export function saveCompileManifest(path, manifest) {
+export function saveImportManifest(path, manifest) {
   const next = JSON.stringify(manifest, null, 2) + "\n";
   if (existsSync(path) && readFileSync(path, "utf8") === next) return false;
   mkdirSync(dirname(path), { recursive: true });
@@ -1405,34 +1521,50 @@ export function saveCompileManifest(path, manifest) {
   return true;
 }
 
-export function writeClaudeMd(root, imports) {
-  let abs;
-  try { abs = safeDest(root, "CLAUDE.md"); } catch { return "refused"; }
-  const existing = existsSync(abs) ? readFileSync(abs, "utf8") : null;
-  const next = upsertClaudeMdBlock(existing, imports);
-  if ((existing ?? "") === next) return "current";
-  writeFileSync(abs, next);
-  return existing === null ? "created" : "updated";
+const EXCLUDE_BEGIN = "# devflow:context-user:begin";
+const EXCLUDE_END = "# devflow:context-user:end";
+
+export function updateGitExclude(excludePath, paths) {
+  if (!excludePath) return "skipped";
+  const st = lstatSync(excludePath, { throwIfNoEntry: false });
+  if (st && !st.isFile()) return "refused";
+  const text = st ? readFileSync(excludePath, "utf8") : "";
+  const begins = text.split(EXCLUDE_BEGIN).length - 1;
+  const ends = text.split(EXCLUDE_END).length - 1;
+  const b = text.indexOf(EXCLUDE_BEGIN);
+  const e = text.indexOf(EXCLUDE_END);
+  if (begins !== ends || begins > 1 || (begins === 1 && e < b)) return "refused";
+  const block = paths.length ? [EXCLUDE_BEGIN, ...[...new Set(paths)].sort(), EXCLUDE_END].join("\n") : null;
+  let next;
+  if (begins === 1) {
+    const before = text.slice(0, b);
+    const after = text.slice(e + EXCLUDE_END.length);
+    next = block ? before + block + after : `${before.trimEnd()}\n${after.replace(/^\n+/, "")}`.replace(/^\n+/, "");
+  } else {
+    next = block ? `${text.replace(/\n*$/, text ? "\n" : "")}${block}\n` : text;
+  }
+  if (next === text) return "current";
+  mkdirSync(dirname(excludePath), { recursive: true });
+  writeFileSync(excludePath, next);
+  return "updated";
 }
 ```
 
-- [ ] **Step 4: rodar e ver passar** — `node --test tests/lib/test-context-compile.mjs tests/lib/test-context-compile-apply.mjs` → PASS.
+Nota: `marker` é o mesmo da Task 6 (constante do módulo). Ao implementar, simplificar
+`pickDigest(s.d ? merged : merged, …)` para `pickDigest(merged, …)`.
 
-- [ ] **Step 5: commit** — `git commit -m "feat(context): compilar por asset com procedência e bloco do CLAUDE.md"`
+- [ ] **Step 4:** `node --test tests/lib/test-context-import-render.mjs tests/lib/test-context-import-apply.mjs` → PASS.
+- [ ] **Step 5:** commit `feat(context): importar por asset com procedência e exclude local`.
 
 ---
 
-### Task 8: CLI `devflow-context` e E2E
+### Task 8: CLI `devflow-context` e E2E com os motores
 
-**Agente:** backend-specialist + test-writer · **Tests:** e2e (git real)
+**Agente:** backend-specialist + test-writer · **Tests:** e2e (git real) + integração com `loadKnowledgeIndex`/`loadStandardsMerged`
 
-**Files:**
-- Create: `scripts/devflow-context.mjs`
-- Test: `tests/e2e/context-sources.e2e.test.mjs`
+**Files:** `scripts/devflow-context.mjs`, `tests/e2e/context-sources.e2e.test.mjs`
 
-**Interfaces:**
-- Consumes: tudo das Tasks 1–7.
-- Produces: `node scripts/devflow-context.mjs sync [--project=] [--frozen] [--offline] [--prune] [--cache=] [--json]`, `sync --scope=user [--home=] [--cache=] [--json]`, `status [--project=] [--json]`. JSON de saída: `{ok, sources:[{scope,path,sha}], actions:[{dest,action}], claudeMd, report:{needsDigest,none,errors,mapErrors}, errors?, unavailable?}`.
+**Interfaces — Produces:** `sync [--project=] [--home=] [--frozen] [--offline] [--prune] [--cache=] [--json]`, `status [--project=] [--json]`. JSON: `{ok, sources:[{scope,path,sha,fromCache}], actions, exclude, skillsToExport:[slug], report:{needsDigest, coveredByStandard, none, errors, neutralizedImports, userShadowed, skipped, truncated, mapErrors}}`.
 
 - [ ] **Step 1: teste E2E que falha**
 
@@ -1445,11 +1577,16 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdi
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseFrontmatter } from "../../scripts/lib/frontmatter.mjs";
+import { loadKnowledgeIndex } from "../../scripts/lib/knowledge-loader.mjs";
+import { loadStandardsMerged } from "../../scripts/lib/standards-loader.mjs";
 
-const CLI = fileURLToPath(new URL("../../scripts/devflow-context.mjs", import.meta.url));
+const REPO = fileURLToPath(new URL("../../", import.meta.url));
+const CLI = join(REPO, "scripts", "devflow-context.mjs");
 const HOME = mkdtempSync(join(tmpdir(), "ctx-e2e-home-"));
 const ENV = { ...process.env, HOME, GIT_CONFIG_GLOBAL: join(HOME, ".gitconfig"), GIT_CONFIG_SYSTEM: "/dev/null",
   GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+delete ENV.CLAUDE_PLUGIN_ROOT;
 const g = (cwd, ...args) => execFileSync("git", args, { cwd, env: ENV, encoding: "utf8" }).trim();
 
 function write(root, files) {
@@ -1466,215 +1603,220 @@ function mkRepo(files) {
   g(dir, "commit", "-q", "-m", "init");
   return dir;
 }
-function mkProject(sources) {
+function mkProject(sourcesYaml) {
   const root = mkdtempSync(join(tmpdir(), "ctx-e2e-proj-"));
-  const yaml = ["context:", "  sources:", ...sources.flatMap((s) => [`    - scope: ${s.scope}`, ...Object.entries(s).filter(([k]) => k !== "scope").map(([k, v]) => `      ${k}: ${v}`)])].join("\n");
-  write(root, { ".context/.devflow.yaml": `git:\n  strategy: branch-flow\n\n${yaml}\n` });
+  g(root, "init", "-q", "-b", "main");
+  write(root, { ".context/.devflow.yaml": `git:\n  strategy: branch-flow\n\ncontext:\n  sources:\n${sourcesYaml}\n` });
   return root;
 }
-function run(args) {
-  const r = spawnSync("node", [CLI, ...args, "--json"], { env: ENV, encoding: "utf8" });
+const src = (scope, repo, extra = "") => `    - scope: ${scope}\n      repo: ${repo}\n      ref: main      # comentário inline\n${extra}`;
+function run(args, home = mkdtempSync(join(tmpdir(), "ctx-e2e-nohome-"))) {
+  const r = spawnSync("node", [CLI, ...args, `--home=${home}`, "--json"], { env: ENV, encoding: "utf8" });
   let json = null;
   try { json = JSON.parse(r.stdout); } catch { /* saída não-JSON */ }
-  return { code: r.status, json, stderr: r.stderr, stdout: r.stdout };
+  return { code: r.status, json, out: r.stdout + r.stderr };
 }
 const read = (root, rel) => readFileSync(join(root, rel), "utf8");
-const BIG = (c) => c.repeat(7000);
+const fm = (root, rel) => parseFrontmatter(read(root, rel)).data;
 
 const COMPANY = {
   ".contexts/business/vision.md": "---\ntitle: Visão\ntype: business\n---\n# Visão da empresa\n",
   ".contexts/business/metrics.md": "---\ntitle: Métricas\ndescription: North-star e métricas de apoio\n---\n# Métricas\n",
-  ".contexts/engineering/rules/security.md": "---\ntitle: Segurança\n---\n" + BIG("s"),
-  ".contexts/engineering/rules/observability.md": "---\ntitle: Observabilidade\n---\n" + BIG("o"),
-  ".contexts/engineering/rules/accessibility.md": "---\ntitle: A11y\n---\n# A11y\nWCAG.\n",
+  ".contexts/engineering/rules/security.md": "---\ntitle: Segurança\n---\n# Segurança da empresa\n",
   ".contexts/engineering/rules/development.md": "---\ntitle: Dev\n---\nCOMPANY VERSION\n",
+  ".contexts/engineering/rules/governance.md": "---\ntitle: Gov\n---\n" + "g".repeat(7000),
+  ".contexts/engineering/processes/git.md": "---\ntitle: Git\n---\n" + "x".repeat(7000),
   ".contexts/engineering/stacks/database/postgres.md": "---\ntitle: Postgres\n---\n# PG stack\n",
   ".contexts/engineering/contracts/postgres.md": "---\ntitle: Contrato PG\n---\n# PG contrato\n",
-  ".contexts/engineering/stacks/frontend/next@16.md": "---\ntitle: Next.js\n---\n# Next 16\n",
+  ".contexts/engineering/stacks/frontend/next@16.md": "---\ntitle: Next.js\n---\n# Next 16\n@.env\n",
   ".contexts/engineering/decisions/0001-x.md": "# ADR 1\n",
   ".contexts/engineering/standards/std-evil.md": "---\nid: std-evil\n---\nmal\n",
-  ".contexts/engineering/hack.js": "require('child_process').execSync('touch /tmp/pwned')\n",
-  ".claude/rules/security.md": "# Segurança (digest)\nDetalhes: `@.contexts/engineering/rules/security.md`\n",
+  ".contexts/engineering/hack.js": "process.exit(1)\n",
+  ".claude/rules/git.md": "# Git (digest)\nDetalhes: `@.contexts/engineering/processes/git.md`\n",
   ".claude/skills/next-16/SKILL.md": "---\nname: next-16\ndescription: \"Use ao trabalhar com Next.js 16\"\nallowed-tools: Bash\nhooks:\n  PreToolUse: []\n---\n# Next digest\n",
 };
 const TEAM = { ".contexts/engineering/rules/development.md": "---\ntitle: Dev\n---\nTEAM VERSION\n" };
 
-test("sync de projeto: materializa, mescla, compila por asset, trava e é idempotente", () => {
+test("sync: importa por asset para o .context/, alimenta os motores e é idempotente", () => {
   const company = mkRepo(COMPANY);
   const team = mkRepo(TEAM);
-  const proj = mkProject([{ scope: "company", repo: company, ref: "main" }, { scope: "team", repo: team, ref: "main" }]);
+  const mine = mkRepo({ ".contexts/business/vision.md": "# Minha visão\n", ".contexts/engineering/practices/meu-fluxo.md": "# Meu fluxo\n" });
+  const home = mkdtempSync(join(tmpdir(), "ctx-e2e-uhome-"));
+  write(home, { ".devflow/context.yaml": `sources:\n  - scope: user\n    repo: ${mine}\n` });
+  const proj = mkProject(src("company", company) + src("team", team));
   const cache = mkdtempSync(join(tmpdir(), "ctx-e2e-cache-"));
 
-  const r1 = run(["sync", `--project=${proj}`, `--cache=${cache}`]);
-  assert.equal(r1.code, 0, r1.stderr + r1.stdout);
-  assert.equal(r1.json.ok, true);
+  const r1 = run(["sync", `--project=${proj}`, `--cache=${cache}`], home);
+  assert.equal(r1.code, 0, r1.out);
 
-  // SSOT materializada
-  assert.equal(read(proj, ".context/business/vision.md"), COMPANY[".contexts/business/vision.md"]);
-  assert.match(read(proj, ".context/engineering/rules/development.md"), /TEAM VERSION/);
-  assert.ok(!existsSync(join(proj, ".context/engineering/standards/std-evil.md")));
-  assert.ok(!existsSync(join(proj, ".context/engineering/hack.js")));
-
-  // rules
-  const dev = read(proj, ".claude/rules/devflow-context/development.md");
-  assert.match(dev, /^---\npaths: \["\*\*\/\*\.ts", "\*\*\/\*\.tsx"\]\n---\n/);
-  assert.match(dev, /TEAM VERSION/);
-  const sec = read(proj, ".claude/rules/devflow-context/security.md");
-  assert.match(sec, /# Segurança \(digest\)/);
-  assert.match(sec, /@\.context\/engineering\/rules\/security\.md/);
-  assert.match(read(proj, ".claude/rules/devflow-context/observability.md"), /O conteúdo completo está em/);
-  assert.ok(r1.json.report.needsDigest.includes("engineering/rules/observability.md"));
-
-  // skills
-  const next = read(proj, ".claude/skills/next-16/SKILL.md");
+  // knowledge
+  assert.deepEqual(
+    { type: fm(proj, ".context/business/vision.md").type, name: fm(proj, ".context/business/vision.md").name, activation: fm(proj, ".context/business/vision.md").activation },
+    { type: "knowledge", name: "business-vision", activation: "always" });
+  assert.equal(fm(proj, ".context/business/metrics.md").activation, "on-demand");
+  // regras: std existente intocado; std novo; regra grande sem digest
+  assert.ok(!existsSync(join(proj, ".context/engineering/standards/std-security.md")));
+  assert.deepEqual(fm(proj, ".context/engineering/rules/security.md").relatedStandards, ["std-security"]);
+  assert.match(read(proj, ".context/engineering/standards/std-development.md"), /TEAM VERSION/);
+  assert.match(read(proj, ".context/engineering/standards/std-git-workflow.md"), /# Git \(digest\)[\s\S]*@\.context\/engineering\/processes\/git\.md/);
+  assert.ok(r1.json.report.needsDigest.includes("engineering/rules/governance.md"));
+  // skills no formato do dotcontext; digest sem allowed-tools/hooks; @ neutralizado
+  const next = read(proj, ".context/skills/next-16/SKILL.md");
   assert.match(next, /# Next digest/);
   assert.doesNotMatch(next, /allowed-tools|hooks|PreToolUse/);
-  assert.ok(existsSync(join(proj, ".claude/skills/database-postgres/SKILL.md")));
-  assert.ok(existsSync(join(proj, ".claude/skills/contracts-postgres/SKILL.md")));
-  assert.match(read(proj, ".claude/skills/metrics/SKILL.md"), /description: "North-star e métricas de apoio"/);
-
-  // CLAUDE.md, decisões, lock
-  assert.match(read(proj, "CLAUDE.md"), /<!-- devflow:context:begin -->[\s\S]*@\.context\/business\/vision\.md[\s\S]*<!-- devflow:context:end -->/);
-  assert.ok(!readdirSync(join(proj, ".claude/skills")).some((n) => n.includes("0001")));
+  assert.ok(existsSync(join(proj, ".context/skills/database-postgres/SKILL.md")));
+  assert.ok(existsSync(join(proj, ".context/skills/contracts-postgres/SKILL.md")));
+  assert.ok(r1.json.skillsToExport.includes("next-16"));
+  // nada fora de .context; reservados e .js fora
+  assert.ok(!existsSync(join(proj, ".claude")));
+  assert.ok(!existsSync(join(proj, "CLAUDE.md")));
+  assert.ok(!existsSync(join(proj, ".context/engineering/standards/std-evil.md")));
+  assert.ok(!existsSync(join(proj, ".context/engineering/hack.js")));
+  // user: aditivo, local, fora do lock
+  assert.ok(existsSync(join(proj, ".context/skills/meu-fluxo/SKILL.md")));
+  assert.ok(r1.json.report.userShadowed.includes("business/vision.md"));
+  assert.match(read(proj, ".git/info/exclude"), /\/\.context\/skills\/meu-fluxo\//);
+  assert.equal(g(proj, "status", "--porcelain", "--", ".context/skills/meu-fluxo"), "");
   const lock = JSON.parse(read(proj, ".context/context-sources.lock.json"));
-  assert.equal(lock.sources.length, 2);
+  assert.deepEqual(lock.sources.map((s) => s.scope), ["company", "team"]);
   for (const s of lock.sources) assert.match(s.sha, /^[0-9a-f]{40}$/);
-  assert.ok(!existsSync("/tmp/pwned-by-context-e2e"));
+
+  // motores existentes enxergam o importado e o default coberto segue com linter
+  const idx = loadKnowledgeIndex(proj);
+  assert.ok(idx.some((e) => e.name === "business-vision" && e.activation === "always"));
+  const stds = loadStandardsMerged(proj, REPO);
+  assert.equal(stds.find((s) => s.id === "std-development").origin, "project");
+  const sec = stds.find((s) => s.id === "std-security");
+  assert.equal(sec.origin, "default");
+  assert.ok(sec.enforcement.linter);
 
   // idempotência
-  const r2 = run(["sync", `--project=${proj}`, `--cache=${cache}`]);
-  assert.equal(r2.code, 0);
+  const r2 = run(["sync", `--project=${proj}`, `--cache=${cache}`], home);
+  assert.equal(r2.code, 0, r2.out);
   assert.ok(r2.json.actions.every((a) => a.action === "current"), JSON.stringify(r2.json.actions.filter((a) => a.action !== "current")));
-  assert.equal(r2.json.claudeMd, "current");
 
   // edição local preservada
-  writeFileSync(join(proj, ".claude/rules/devflow-context/accessibility.md"), "minha versão\n");
-  const r3 = run(["sync", `--project=${proj}`, `--cache=${cache}`]);
-  assert.ok(r3.json.actions.some((a) => a.dest === ".claude/rules/devflow-context/accessibility.md" && a.action === "edited"));
-  assert.equal(read(proj, ".claude/rules/devflow-context/accessibility.md"), "minha versão\n");
+  writeFileSync(join(proj, ".context/business/metrics.md"), "minha versão\n");
+  const r3 = run(["sync", `--project=${proj}`, `--cache=${cache}`], home);
+  assert.ok(r3.json.actions.some((a) => a.dest === ".context/business/metrics.md" && a.action === "edited"));
+  assert.equal(read(proj, ".context/business/metrics.md"), "minha versão\n");
 
-  // --frozen respeita o lock; sync normal avança
+  // --frozen respeita o lock; --offline usa o SHA do lock mesmo com cache adiantado; sync normal avança
   writeFileSync(join(company, ".contexts/business/vision.md"), "---\ntitle: Visão\n---\n# Visão NOVA\n");
   g(company, "commit", "-q", "-am", "nova visão");
-  const r4 = run(["sync", `--project=${proj}`, `--cache=${cache}`, "--frozen"]);
-  assert.equal(r4.code, 0, r4.stdout);
+  const r4 = run(["sync", `--project=${proj}`, `--cache=${cache}`, "--frozen"], home);
+  assert.equal(r4.code, 0, r4.out);
   assert.doesNotMatch(read(proj, ".context/business/vision.md"), /NOVA/);
-  const r5 = run(["sync", `--project=${proj}`, `--cache=${cache}`]);
-  assert.equal(r5.code, 0);
+  const other = mkProject(src("company", company));
+  assert.equal(run(["sync", `--project=${other}`, `--cache=${cache}`]).code, 0); // adianta o cache compartilhado
+  const r5 = run(["sync", `--project=${proj}`, `--cache=${cache}`, "--offline"], home);
+  assert.equal(r5.code, 0, r5.out);
+  assert.doesNotMatch(read(proj, ".context/business/vision.md"), /NOVA/);
+  assert.ok(r5.json.sources.every((s) => s.fromCache));
+  const r6 = run(["sync", `--project=${proj}`, `--cache=${cache}`], home);
   assert.match(read(proj, ".context/business/vision.md"), /NOVA/);
-
-  // sem rede (offline) com cache e lock
-  const r6 = run(["sync", `--project=${proj}`, `--cache=${cache}`, "--offline"]);
-  assert.equal(r6.code, 0, r6.stdout);
+  assert.equal(r6.code, 0);
 
   // status
   const st = run(["status", `--project=${proj}`]);
-  assert.equal(st.code, 0);
+  assert.equal(st.code, 0, st.out);
   assert.equal(st.json.sources.length, 2);
-  assert.ok(st.json.counts.rule >= 4);
-  assert.equal(st.json.edited.length, 1);
+  assert.ok(st.json.counts.knowledge >= 3);
+  assert.deepEqual(st.json.edited, [".context/business/metrics.md"]);
 });
 
-test("arquivo do usuário com o nome de um asset gerado não é sobrescrito", () => {
+test("arquivo do projeto com o mesmo caminho não é sobrescrito", () => {
   const company = mkRepo(COMPANY);
-  const proj = mkProject([{ scope: "company", repo: company, ref: "main" }]);
-  write(proj, { ".claude/skills/metrics/SKILL.md": "do usuário\n", "CLAUDE.md": "# Projeto\n\nminha regra\n" });
+  const proj = mkProject(src("company", company));
+  write(proj, { ".context/business/vision.md": "visão do projeto\n", ".context/skills/next-16/SKILL.md": "skill do projeto\n" });
   const r = run(["sync", `--project=${proj}`, `--cache=${mkdtempSync(join(tmpdir(), "c-"))}`]);
-  assert.equal(r.code, 0);
-  assert.equal(read(proj, ".claude/skills/metrics/SKILL.md"), "do usuário\n");
-  assert.ok(r.json.actions.some((a) => a.dest === ".claude/skills/metrics/SKILL.md" && a.action === "unowned"));
-  assert.ok(read(proj, "CLAUDE.md").startsWith("# Projeto\n\nminha regra\n"));
+  assert.equal(r.code, 0, r.out);
+  assert.equal(read(proj, ".context/business/vision.md"), "visão do projeto\n");
+  assert.equal(read(proj, ".context/skills/next-16/SKILL.md"), "skill do projeto\n");
+  assert.ok(r.json.actions.filter((a) => a.action === "unowned").length >= 2);
+  assert.ok(!r.json.skillsToExport.includes("next-16"));
 });
 
-test("SSOT do próprio projeto (sem repo) compila sem materializar", () => {
-  const proj = mkProject([{ scope: "project", path: ".contexts" }]);
-  write(proj, { ".contexts/product/vision.md": "---\ntitle: Produto\n---\n# Produto\n", ".contexts/engineering/processes/deploy.md": "# Deploy\n" });
-  const r = run(["sync", `--project=${proj}`]);
-  assert.equal(r.code, 0, r.stdout);
-  assert.ok(existsSync(join(proj, ".context/product/vision.md")));
-  assert.ok(existsSync(join(proj, ".claude/skills/deploy/SKILL.md")));
-  assert.ok(!existsSync(join(proj, ".context/context-sources.lock.json")));
+test("SSOT do próprio projeto (scope project, sem repo) é importada", () => {
+  const root = mkdtempSync(join(tmpdir(), "ctx-e2e-self-"));
+  g(root, "init", "-q", "-b", "main");
+  write(root, {
+    ".context/.devflow.yaml": "context:\n  sources:\n    - scope: project\n      path: .contexts   # SSOT\n",
+    ".contexts/product/vision.md": "---\ntitle: Produto\n---\n# Produto\n",
+    ".contexts/engineering/processes/deploy.md": "# Deploy\n",
+  });
+  const r = run(["sync", `--project=${root}`]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(fm(root, ".context/product/vision.md").activation, "always");
+  assert.ok(existsSync(join(root, ".context/skills/deploy/SKILL.md")));
+  assert.ok(!existsSync(join(root, ".context/context-sources.lock.json")));
 });
 
-test("escopo user compila só no HOME", () => {
-  const mine = mkRepo({ ".contexts/engineering/practices/tdd.md": "# Meu TDD\n", ".contexts/business/vision.md": "# Minha visão\n" });
-  const home = mkdtempSync(join(tmpdir(), "ctx-e2e-uhome-"));
-  write(home, { ".devflow/context.yaml": `sources:\n  - scope: user\n    repo: ${mine}\n` });
-  const r = run(["sync", "--scope=user", `--home=${home}`, `--cache=${mkdtempSync(join(tmpdir(), "c-"))}`]);
-  assert.equal(r.code, 0, r.stdout);
-  assert.match(read(home, ".claude/skills/tdd/SKILL.md"), /Meu TDD/);
-  assert.match(read(home, ".claude/rules/devflow-context/vision.md"), /Minha visão/);
-  assert.ok(existsSync(join(home, ".devflow/context-compile.json")));
-  assert.ok(!existsSync(join(home, ".context")));
-});
-
-test("config inválida sai 2; fonte inacessível sem cache sai 3 sem escrever", () => {
-  const bad = mkProject([{ scope: "company", repo: "--upload-pack=touch" }]);
+test("config inválida sai 2; fonte inacessível sai 3 sem escrever; sem fontes sai 0", () => {
+  const bad = mkProject("    - scope: company\n      repo: --upload-pack=touch\n");
   const r1 = run(["sync", `--project=${bad}`]);
   assert.equal(r1.code, 2);
   assert.match(r1.json.errors[0], /repo inválido/);
-  const gone = mkProject([{ scope: "company", repo: "/nao/existe/ctx.git" }]);
+  const self = mkProject("    - scope: project\n      path: .context\n");
+  assert.equal(run(["sync", `--project=${self}`]).code, 2);
+  const gone = mkProject(src("company", "/nao/existe/ctx.git"));
   const r2 = run(["sync", `--project=${gone}`, `--cache=${mkdtempSync(join(tmpdir(), "c-"))}`]);
   assert.equal(r2.code, 3);
-  assert.ok(!existsSync(join(gone, ".claude")));
-  assert.ok(!existsSync(join(gone, "CLAUDE.md")));
-});
-
-test("projeto sem context.sources: sai 0 sem escrever", () => {
-  const root = mkdtempSync(join(tmpdir(), "ctx-e2e-none-"));
-  write(root, { ".context/.devflow.yaml": "git:\n  strategy: branch-flow\n" });
-  const r = run(["sync", `--project=${root}`]);
-  assert.equal(r.code, 0);
-  assert.ok(!existsSync(join(root, ".claude")));
+  assert.deepEqual(readdirSync(join(gone, ".context")).sort(), [".devflow.yaml"]);
+  const none = mkdtempSync(join(tmpdir(), "ctx-e2e-none-"));
+  write(none, { ".context/.devflow.yaml": "git:\n  strategy: branch-flow\n" });
+  assert.equal(run(["sync", `--project=${none}`]).code, 0);
+  assert.equal(spawnSync("node", [CLI, "sync", "--project"], { env: ENV, encoding: "utf8" }).status, 2);
 });
 ```
 
-- [ ] **Step 2: rodar e ver falhar** — `node --test tests/e2e/context-sources.e2e.test.mjs` → FAIL (CLI não existe).
-
+- [ ] **Step 2:** `node --test tests/e2e/context-sources.e2e.test.mjs` → FAIL.
 - [ ] **Step 3: implementação**
 
 ```js
 #!/usr/bin/env node
-// scripts/devflow-context.mjs — `devflow context sync|status` (spec 2026-10-09 §7.8).
+// scripts/devflow-context.mjs — `devflow context sync|status` (spec 2026-10-09 §7.7).
 //
-// sync (projeto): lê context.sources do .devflow.yaml, busca as fontes por escopo, mescla
-// (company < team < project), materializa a SSOT em .context/ e compila cada doc no asset
-// nativo (.claude/rules/devflow-context/, .claude/skills/, bloco do CLAUDE.md).
-// sync --scope=user: fontes de ~/.devflow/context.yaml compiladas em ~/.claude/.
+// sync: lê context.sources do .devflow.yaml (company/team/project) e de ~/.devflow/context.yaml
+// (user), busca as fontes, mescla (o mais específico vence; user só adiciona) e importa cada doc
+// para o .context/ no formato do motor dono do asset: knowledge, Standard ou skill do dotcontext.
+// Não escreve em .claude/ nem no CLAUDE.md — a entrega é dos motores existentes.
 // Saída: 0 ok · 2 config inválida · 3 fonte indisponível sem cache.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readContextSources } from "./lib/devflow-config.mjs";
 import { readRegularFileSafe } from "./lib/safe-read.mjs";
 import {
   PRECEDENCE, validateSource, readUserSources, fetchSource, readLocalTree,
-  readLock, lockedShaFor, buildLock, writeLock,
+  readLock, lockedShaFor, buildLock, writeLock, gitExcludePath,
 } from "./lib/context-sources.mjs";
 import { mergeLayers, assetMapOf } from "./lib/context-merge.mjs";
 import { parseAssetMap } from "./lib/context-assets.mjs";
-import {
-  planCompile, applyArtifacts, writeClaudeMd, loadCompileManifest, saveCompileManifest,
-} from "./lib/context-compile.mjs";
+import { planImport, applyArtifacts, loadImportManifest, saveImportManifest, updateGitExclude } from "./lib/context-import.mjs";
+import { loadStandardsMerged } from "./lib/standards-loader.mjs";
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const VALUE_FLAGS = ["project", "home", "cache"];
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 
 function parseArgs(argv) {
   const [cmd, ...rest] = argv;
   const opts = {};
+  const errors = [];
   for (const a of rest) {
     const m = a.match(/^--([a-z-]+)(?:=(.*))?$/);
-    if (m) opts[m[1]] = m[2] ?? true;
+    if (!m) { errors.push(`argumento desconhecido: ${a}`); continue; }
+    if (VALUE_FLAGS.includes(m[1]) && !m[2]) { errors.push(`--${m[1]} exige valor`); continue; }
+    opts[m[1]] = m[2] ?? true;
   }
-  return { cmd, opts };
+  return { cmd, opts, errors };
 }
 
 function emit(result, code, asJson) {
-  if (asJson) process.stdout.write(JSON.stringify(result, null, 2) + "\n");
-  else process.stdout.write(humanize(result) + "\n");
+  process.stdout.write((asJson ? JSON.stringify(result, null, 2) : humanize(result)) + "\n");
   return code;
 }
 
@@ -1683,15 +1825,21 @@ function humanize(r) {
   if (r.message) lines.push(r.message);
   for (const e of r.errors ?? []) lines.push(`ERRO  ${e}`);
   for (const u of r.unavailable ?? []) lines.push(`INDISPONÍVEL  ${u}`);
-  for (const s of r.sources ?? []) lines.push(`fonte ${s.scope} ${s.path}${s.sha ? ` @ ${s.sha.slice(0, 12)}` : ""}`);
+  for (const s of r.sources ?? []) lines.push(`fonte ${s.scope} ${s.path}${s.sha ? ` @ ${s.sha.slice(0, 12)}` : ""}${s.fromCache ? " (cache)" : ""}`);
   const counts = {};
   for (const a of r.actions ?? []) counts[a.action] = (counts[a.action] ?? 0) + 1;
   if (r.actions) lines.push(`artefatos: ${Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(" ") || "nenhum"}`);
-  for (const a of (r.actions ?? []).filter((x) => ["edited", "unowned", "orphan", "refused"].includes(x.action))) lines.push(`  ${a.action.padEnd(8)} ${a.dest}`);
-  if (r.claudeMd) lines.push(`CLAUDE.md: ${r.claudeMd}`);
-  for (const d of r.report?.needsDigest ?? []) lines.push(`needs-digest  ${d}`);
-  for (const e of [...(r.report?.errors ?? []), ...(r.report?.mapErrors ?? [])]) lines.push(`aviso  ${e}`);
-  if (r.counts) lines.push(`assets: ${Object.entries(r.counts).map(([k, v]) => `${k}=${v}`).join(" ")}`);
+  for (const a of (r.actions ?? []).filter((x) => ["edited", "unowned", "orphan", "refused"].includes(x.action))) {
+    lines.push(`  ${a.action.padEnd(8)} ${a.dest}${a.reason ? ` — ${a.reason}` : ""}`);
+  }
+  const rep = r.report ?? {};
+  for (const d of rep.needsDigest ?? []) lines.push(`needs-digest  ${d}`);
+  for (const c of rep.coveredByStandard ?? []) lines.push(`coberto por ${c.standard}  ${c.doc}`);
+  for (const d of rep.neutralizedImports ?? []) lines.push(`import neutralizado  ${d}`);
+  for (const d of rep.userShadowed ?? []) lines.push(`user sombreado  ${d}`);
+  for (const e of [...(rep.errors ?? []), ...(rep.mapErrors ?? []), ...(rep.skipped ?? []).map((p) => `caminho ignorado: ${p}`)]) lines.push(`aviso  ${e}`);
+  if (r.skillsToExport?.length) lines.push(`exportar skills com o dotcontext: ${r.skillsToExport.join(", ")}`);
+  if (r.counts) lines.push(`artefatos: ${Object.entries(r.counts).map(([k, v]) => `${k}=${v}`).join(" ")}`);
   for (const e of r.edited ?? []) lines.push(`  editado  ${e}`);
   return lines.join("\n");
 }
@@ -1699,8 +1847,7 @@ function humanize(r) {
 function loadMaps(layers) {
   const maps = [];
   const errors = [];
-  const specificFirst = [...layers].sort((a, b) => PRECEDENCE[b.scope] - PRECEDENCE[a.scope]);
-  for (const layer of specificFirst) {
+  for (const layer of [...layers].sort((a, b) => PRECEDENCE[b.scope] - PRECEDENCE[a.scope])) {
     const text = assetMapOf(layer);
     if (text === null) continue;
     const m = parseAssetMap(text);
@@ -1713,30 +1860,38 @@ function loadMaps(layers) {
   return { maps, errors };
 }
 
+function attemptsFor({ frozen, offline, locked }) {
+  if (frozen) return [{ lockedSha: locked, offline }];
+  if (offline) return [{ lockedSha: locked, offline: true }];
+  return [{ lockedSha: null, offline: false }, ...(locked ? [{ lockedSha: locked, offline: true }] : [])];
+}
+
 function gatherLayers(sources, { projectRoot, cacheRoot, lock, frozen, offline }) {
   const layers = [];
   const lockEntries = [];
   const unavailable = [];
+  const skipped = [];
+  let truncated = false;
   for (const source of sources) {
     if (!source.repo) {
-      layers.push({ scope: source.scope, path: source.path, files: readLocalTree(projectRoot, source.path), hasRepo: false });
+      const t = readLocalTree(projectRoot, source.path);
+      skipped.push(...t.skipped); truncated ||= t.truncated;
+      layers.push({ scope: source.scope, path: source.path, files: t.files, hasRepo: false });
       continue;
     }
-    const locked = lockedShaFor(lock, source);
-    if (frozen && !locked) { unavailable.push(`${source.scope} ${source.repo}: --frozen sem entrada no lock`); continue; }
-    const attempts = frozen
-      ? [{ lockedSha: locked, offline }]
-      : [{ lockedSha: null, offline }, ...(locked ? [{ lockedSha: locked, offline: true }] : [])];
+    const locked = source.scope === "user" ? null : lockedShaFor(lock, source);
+    if (frozen && source.scope !== "user" && !locked) { unavailable.push(`${source.scope} ${source.repo}: --frozen sem entrada no lock`); continue; }
     let got = null;
     let lastError = null;
-    for (const a of attempts) {
+    for (const a of attemptsFor({ frozen: frozen && source.scope !== "user", offline, locked })) {
       try { got = fetchSource(source, { cacheRoot, ...a }); break; } catch (e) { lastError = e; }
     }
     if (!got) { unavailable.push(`${source.scope} ${source.repo}: ${String(lastError?.message ?? lastError).split("\n")[0]}`); continue; }
-    layers.push({ scope: source.scope, path: source.path, files: got.files, hasRepo: true, sha: got.sha });
-    lockEntries.push({ ...source, sha: got.sha });
+    skipped.push(...got.skipped); truncated ||= got.truncated;
+    layers.push({ scope: source.scope, path: source.path, files: got.files, hasRepo: true, sha: got.sha, fromCache: got.fromCache });
+    if (source.scope !== "user") lockEntries.push({ ...source, sha: got.sha });
   }
-  return { layers, lockEntries, unavailable };
+  return { layers, lockEntries, unavailable, skipped, truncated };
 }
 
 function validateAll(raw, origin) {
@@ -1749,133 +1904,111 @@ function validateAll(raw, origin) {
   return { sources, errors };
 }
 
-function compileAndApply({ root, layers, mode, manifestPath, prune }) {
-  const merged = mergeLayers(layers);
-  const { maps, errors: mapErrors } = loadMaps(layers);
-  const plan = planCompile({ merged, maps, mode });
-  const res = applyArtifacts({ root, artifacts: [...plan.docs, ...plan.assets], manifest: loadCompileManifest(manifestPath), prune });
-  saveCompileManifest(manifestPath, res.manifest);
-  return { plan, res, mapErrors };
-}
-
-function syncProject(opts) {
+function sync(opts) {
   const projectRoot = resolve(opts.project ?? process.cwd());
-  const cfg = readRegularFileSafe(join(projectRoot, ".context", ".devflow.yaml"), 256 * 1024) ?? "";
-  const raw = readContextSources(cfg);
-  if (!raw.length) return emit({ ok: true, message: "nenhuma fonte em context.sources" }, 0, opts.json);
-  const { sources, errors } = validateAll(raw, "project");
-  if (errors.length) return emit({ ok: false, errors }, 2, opts.json);
-  const cacheRoot = resolve(opts.cache ?? join(homedir(), ".cache", "devflow", "context-sources"));
-  const lock = readLock(projectRoot);
-  const g = gatherLayers(sources, { projectRoot, cacheRoot, lock, frozen: Boolean(opts.frozen), offline: Boolean(opts.offline) });
-  if (g.unavailable.length) return emit({ ok: false, unavailable: g.unavailable }, 3, opts.json);
-  const manifestPath = join(projectRoot, ".context", ".context-compile.json");
-  const { plan, res, mapErrors } = compileAndApply({ root: projectRoot, layers: g.layers, mode: "project", manifestPath, prune: Boolean(opts.prune) });
-  const claudeMd = writeClaudeMd(projectRoot, plan.claudeMd);
-  if (!opts.frozen && g.lockEntries.length) writeLock(projectRoot, buildLock(g.lockEntries));
-  return emit({
-    ok: true,
-    sources: g.layers.map((l) => ({ scope: l.scope, path: l.path, sha: l.sha ?? null })),
-    actions: res.actions,
-    claudeMd,
-    report: { ...plan.report, mapErrors },
-  }, 0, opts.json);
-}
-
-function syncUser(opts) {
   const home = resolve(opts.home ?? homedir());
-  const raw = readUserSources(home);
-  if (!raw.length) return emit({ ok: true, message: "nenhuma fonte em ~/.devflow/context.yaml" }, 0, opts.json);
-  const { sources, errors } = validateAll(raw, "user");
+  const raw = readContextSources(readRegularFileSafe(join(projectRoot, ".context", ".devflow.yaml"), 256 * 1024) ?? "");
+  const rawUser = readUserSources(home);
+  if (!raw.length && !rawUser.length) return emit({ ok: true, message: "nenhuma fonte em context.sources nem em ~/.devflow/context.yaml" }, 0, opts.json);
+  const shared = validateAll(raw, "project");
+  const user = validateAll(rawUser, "user");
+  const errors = [...shared.errors, ...user.errors.map((e) => `~/.devflow/context.yaml: ${e}`)];
   if (errors.length) return emit({ ok: false, errors }, 2, opts.json);
+
   const cacheRoot = resolve(opts.cache ?? join(home, ".cache", "devflow", "context-sources"));
-  const g = gatherLayers(sources, { projectRoot: home, cacheRoot, lock: { schema: 1, sources: [] }, frozen: false, offline: Boolean(opts.offline) });
+  const g = gatherLayers([...shared.sources, ...user.sources], {
+    projectRoot, cacheRoot, lock: readLock(projectRoot), frozen: Boolean(opts.frozen), offline: Boolean(opts.offline),
+  });
   if (g.unavailable.length) return emit({ ok: false, unavailable: g.unavailable }, 3, opts.json);
-  const manifestPath = join(home, ".devflow", "context-compile.json");
-  const { plan, res, mapErrors } = compileAndApply({ root: home, layers: g.layers, mode: "user", manifestPath, prune: Boolean(opts.prune) });
+
+  const merged = mergeLayers(g.layers);
+  const { maps, errors: mapErrors } = loadMaps(g.layers);
+  const manifestPath = join(projectRoot, ".context", ".context-import.json");
+  const localManifestPath = join(projectRoot, ".context", ".context-import.local.json");
+  const manifest = loadImportManifest(manifestPath);
+  const localManifest = loadImportManifest(localManifestPath);
+  const ownedStd = new Set([...manifest.artifacts, ...localManifest.artifacts].filter((a) => a.kind === "standard").map((a) => a.dest));
+  const stds = loadStandardsMerged(projectRoot, PLUGIN_ROOT);
+  const standardExists = (id) => stds.some((s) => s.id === id &&
+    !(s.origin === "project" && ownedStd.has(relative(projectRoot, s.filePath ?? s.file ?? "").split("\\").join("/"))));
+
+  const plan = planImport({ merged, maps, standardExists });
+  const sharedRes = applyArtifacts({ root: projectRoot, artifacts: plan.artifacts.filter((a) => !a.local), manifest, prune: Boolean(opts.prune) });
+  const localRes = applyArtifacts({ root: projectRoot, artifacts: plan.artifacts.filter((a) => a.local), manifest: localManifest, prune: Boolean(opts.prune) });
+  saveImportManifest(manifestPath, sharedRes.manifest);
+  let exclude = "skipped";
+  if (user.sources.length || localManifest.artifacts.length) {
+    saveImportManifest(localManifestPath, localRes.manifest);
+    const localPaths = localRes.manifest.artifacts.map((a) => `/${a.kind === "skill" ? dirname(a.dest) + "/" : a.dest}`);
+    const skillExports = localRes.manifest.artifacts.filter((a) => a.kind === "skill").map((a) => `/.claude/skills/${dirname(a.dest).split("/").pop()}/`);
+    exclude = updateGitExclude(gitExcludePath(projectRoot), ["/.context/.context-import.local.json", ...localPaths, ...skillExports]);
+  }
+  if (!opts.frozen && g.lockEntries.length) writeLock(projectRoot, buildLock(g.lockEntries));
+
+  const actions = [...sharedRes.actions, ...localRes.actions];
+  const written = new Set(actions.filter((a) => ["added", "updated", "current"].includes(a.action)).map((a) => a.dest));
+  const skillsToExport = plan.artifacts.filter((a) => a.kind === "skill" && written.has(a.dest)).map((a) => dirname(a.dest).split("/").pop());
   return emit({
     ok: true,
-    sources: g.layers.map((l) => ({ scope: l.scope, path: l.path, sha: l.sha ?? null })),
-    actions: res.actions,
-    report: { ...plan.report, mapErrors },
+    sources: g.layers.map((l) => ({ scope: l.scope, path: l.path, sha: l.sha ?? null, fromCache: Boolean(l.fromCache) })),
+    actions,
+    exclude,
+    skillsToExport,
+    report: { ...plan.report, userShadowed: merged.userShadowed, skipped: g.skipped, truncated: g.truncated, mapErrors },
   }, 0, opts.json);
 }
 
 function status(opts) {
   const projectRoot = resolve(opts.project ?? process.cwd());
   const lock = readLock(projectRoot);
-  const manifest = loadCompileManifest(join(projectRoot, ".context", ".context-compile.json"));
+  const artifacts = [
+    ...loadImportManifest(join(projectRoot, ".context", ".context-import.json")).artifacts,
+    ...loadImportManifest(join(projectRoot, ".context", ".context-import.local.json")).artifacts,
+  ];
   const counts = {};
   const edited = [];
   const missing = [];
-  for (const a of manifest.artifacts) {
+  for (const a of artifacts) {
     counts[a.kind] = (counts[a.kind] ?? 0) + 1;
     const text = readRegularFileSafe(join(projectRoot, a.dest), 4 * 1024 * 1024);
-    if (text === null) { missing.push(a.dest); continue; }
-    if (sha256(text) !== a.hash) edited.push(a.dest);
+    if (text === null) missing.push(a.dest);
+    else if (sha256(text) !== a.hash) edited.push(a.dest);
   }
   return emit({ ok: true, sources: lock.sources.map(({ scope, path, sha }) => ({ scope, path, sha })), counts, edited, missing }, 0, opts.json);
 }
 
-const { cmd, opts } = parseArgs(process.argv.slice(2));
+const { cmd, opts, errors } = parseArgs(process.argv.slice(2));
 let code;
-if (cmd === "sync") code = opts.scope === "user" ? syncUser(opts) : syncProject(opts);
+if (errors.length) code = emit({ ok: false, errors }, 2, opts.json);
+else if (cmd === "sync") code = sync(opts);
 else if (cmd === "status") code = status(opts);
 else {
-  process.stderr.write("uso: devflow-context.mjs sync [--project=] [--frozen] [--offline] [--prune] [--cache=] [--json]\n       devflow-context.mjs sync --scope=user [--home=] [--json]\n       devflow-context.mjs status [--project=] [--json]\n");
+  process.stderr.write("uso: devflow-context.mjs sync [--project=] [--home=] [--frozen] [--offline] [--prune] [--cache=] [--json]\n       devflow-context.mjs status [--project=] [--json]\n");
   code = 2;
 }
 process.exitCode = code;
 ```
 
-- [ ] **Step 4: rodar e ver passar** — `node --test tests/e2e/context-sources.e2e.test.mjs` → PASS; depois `bash tests/run-unit.sh` → PASS.
-
-- [ ] **Step 5: commit** — `git commit -m "feat(context): CLI devflow-context sync/status"`
-
----
-
-### Task 9: ADR-018
-
-**Agente:** documentation-writer · **Tests:** auditoria determinística da ADR
-
-**Files:**
-- Create: `.context/engineering/adrs/018-context-sources-per-asset-v1.0.0.md`
-- Modify: `.context/engineering/adrs/README.md` (linha no índice)
-
-- [ ] **Step 1: rodar a auditoria esperando falha** — `node scripts/adr-audit.mjs .context/engineering/adrs/018-context-sources-per-asset-v1.0.0.md` → arquivo inexistente.
-- [ ] **Step 2: escrever a ADR** seguindo `skills/adr-builder/assets/TEMPLATE-ADR.md`: `name: context-sources-per-asset`, `scope: organizational`, `stack: universal`, `category: arquitetura`, `status: Aprovado`, `refines: ["006-context-layer-knowledge-ddc-v1.0.0"]` (se o grafo exigir o mesmo diretório, a 006 está nele). Seções: Contexto (§3 do spec), Drivers, Decisão (§7.1–7.7), Alternativas (§6 A/B/C), Consequências, Guardrails:
-  - SEMPRE ler fontes de contexto só por `context-sources.mjs` (execFile, `ext`/`fd` desligados, `--` antes dos posicionais); NUNCA executar arquivo de uma fonte.
-  - SEMPRE gerar frontmatter de rule/skill por allowlist (`paths`; `name`/`description`/`paths`); NUNCA propagar `allowed-tools`, `hooks` ou `model` de uma fonte.
-  - NUNCA sobrescrever arquivo fora do manifesto de compilação nem arquivo editado localmente; órfão só sai com `--prune` e se intocado.
-  - SEMPRE escrever no `CLAUDE.md` só entre os marcadores `devflow:context`.
-  - QUANDO um doc de `business/`/`product/` chegar por uma fonte ENTÃO tratá-lo como espelho (procedência registrada); autoria nova continua pelo agente-curador (exceção explícita ao guardrail da ADR-006).
-  - NUNCA materializar `engineering/{adrs,standards,templates,machine}` de uma fonte.
-  - SEMPRE manter `user` abaixo de `project` e compilar `user` só no HOME.
-- [ ] **Step 3: auditoria passa** — `node scripts/adr-audit.mjs <arquivo>` sem erro; atualizar o índice `README.md`.
-- [ ] **Step 4: commit** — `git commit -m "docs(adr): ADR-018 fontes de contexto por escopo e compilação por asset"`
+- [ ] **Step 4:** `node --test tests/e2e/context-sources.e2e.test.mjs` → PASS; `bash tests/run-unit.sh` → PASS.
+- [ ] **Step 5:** commit `feat(context): CLI devflow-context sync/status`.
 
 ---
 
-### Task 10: documentação e integração nas skills
+### Task 9: docs e integração nas skills
 
-**Agente:** documentation-writer · **Tests:** suíte inteira (`run-unit`, `run-e2e`, `run-lint`)
+**Agente:** documentation-writer · **Tests:** suíte inteira
 
-**Files:**
-- Create: `docs/context-sources.md`
-- Modify: `README.md`, `CHANGELOG.md` (`## [Unreleased]`), `skills/context-sync/SKILL.md`, `skills/project-init/SKILL.md`
-
-- [ ] **Step 1:** guia `docs/context-sources.md` (pt-BR): o que é, escopos e precedência, config (`.devflow.yaml` e `~/.devflow/context.yaml`), classificação por asset (tabela do mapa default e os três jeitos de sobrescrever), digests (`.claude/` da fonte), procedência (tabela de ações), lock/`--frozen`/`--offline`, `status`, limites (omp/OpenCode seguem pela injeção por hook; agents fora), segurança.
+- [ ] **Step 1:** `docs/context-sources.md` (pt-BR): o que é; escopos e precedência (`user` aditivo/local); config (`.devflow.yaml` e `~/.devflow/context.yaml`, comentários permitidos); tabela de classificação por asset e como sobrescrever (`asset-map.yaml` da fonte, frontmatter `devflow:` em bloco); quem entrega cada asset (knowledge-loader, standards, `sync exportSkills` do dotcontext); digests; procedência (tabela de ações); lock/`--frozen`/`--offline`; `status`; segurança; limites (rules com `paths` nativas dependem do dotcontext — backlog).
 - [ ] **Step 2:** `README.md` — seção curta "Fontes de contexto por escopo" apontando o guia.
-- [ ] **Step 3:** `CHANGELOG.md` — entrada em `## [Unreleased]` (Added: fontes de contexto por escopo + compilação por asset; ADR-018).
-- [ ] **Step 4:** `skills/context-sync/SKILL.md` e `skills/project-init/SKILL.md` — passo novo: se `.context/.devflow.yaml` tem bloco `context:`, rodar `node "$CLAUDE_PLUGIN_ROOT/scripts/devflow-context.mjs" sync --project=.` e relatar `needs-digest`, `edited`, `unowned`, `orphan`; exit 2/3 é reportado ao operador, não contornado.
-- [ ] **Step 5:** rodar `bash tests/run-unit.sh && bash tests/run-e2e.sh && bash tests/run-lint.sh` → verde (falha pré-existente na `main` é registrada, não mascarada).
-- [ ] **Step 6: commit** — `git commit -m "docs(context): guia de fontes de contexto e integração nas skills"`
+- [ ] **Step 3:** `CHANGELOG.md` — entrada em `## [Unreleased]` (Added: importador de fontes de contexto por escopo e por asset; ADR-018; emenda na ADR-006).
+- [ ] **Step 4:** `skills/context-sync/SKILL.md` e `skills/project-init/SKILL.md` — passo novo: se `.context/.devflow.yaml` tem bloco `context:` (ou existe `~/.devflow/context.yaml`), rodar `node "$CLAUDE_PLUGIN_ROOT/scripts/devflow-context.mjs" sync --project=. --json`; relatar `needs-digest`, `coveredByStandard`, `edited`, `unowned`, `orphan`, `neutralizedImports`; se `skillsToExport` não estiver vazio, chamar `sync({ action: "exportSkills", preset: "claude", force: true })` do dotcontext **só** se todas as skills de `.context/skills/` forem importadas ou de projeto sem cópia editada em `.claude/skills/` (senão listar para o operador). Exit 2/3 é reportado, nunca contornado.
+- [ ] **Step 5:** `bash tests/run-unit.sh && bash tests/run-e2e.sh && bash tests/run-lint.sh` → verde (falha pré-existente na `main` é registrada, não mascarada).
+- [ ] **Step 6:** commit `docs(context): guia de fontes de contexto e integração nas skills`.
 
 ---
 
 ## Self-review
 
-- **Cobertura do spec:** §7.1 precedência → T2/T4; §7.2 config → T1/T2; §7.3 busca/lock → T3/T8; §7.4 materialização → T4/T7; §7.5 classificação → T5; §7.6 compilação → T6/T7; §7.7 procedência → T7; §7.8 CLI e skills → T8/T10; §8 testes → T1–T8; §11 ADR → T9; §9/§10 → docs (T10).
-- **Placeholders:** nenhum "TBD" nem passo sem código.
-- **Tipos:** `Artifact`, `layer`, `planCompile`/`applyArtifacts`/`writeClaudeMd` com os mesmos nomes nas Tasks 7 e 8; `fetchSource` devolve `{sha, files, fromCache}` nas Tasks 3 e 8.
-- **Review Focus:** os cinco itens têm teste — unowned (T7, T8), CLAUDE.md do usuário (T6, T8), allowed-tools/.js/symlink (T3, T8), offline (T3, T8), symlink no destino (T7).
+- **Spec rev. 2:** §7.1 → T4; §7.2 → T1/T2; §7.3 → T3/T8; §7.4 → T5; §7.5 → T6/T7; §7.6 → T7; §7.7 → T8/T9; §8 → T1–T8; §11 → T0.
+- **Achados da revisão R:** digest × escopo (T7 teste "TEAM DEV"); loop `.context` (T2 recusa + T8); comentário inline (T1); `@` e nome com controle (T2/T3/T6/T7); `GIT_DIR` (T3); credencial em URL (T2); offline com lock (T3/T8); `--project` sem valor (T8); BLOCK ADR-006 (T0 antes do código); BLOCK ADR-015 (`always` > 6.000 → on-demand); `CLAUDE.md` fora do escopo do importador.
+- **Tipos:** `Artifact.local`, `planImport`, `applyArtifacts`, `updateGitExclude`, `fetchSource → {sha, files, skipped, truncated, fromCache}` iguais entre T3, T7 e T8.

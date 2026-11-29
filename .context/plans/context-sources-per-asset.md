@@ -134,7 +134,9 @@ phases:
           - "PR"
 generated: "2026-10-09"
 status: filled
+progress: 0
 scaffoldVersion: "2.0.0"
+lastUpdated: "2026-10-09T20:28:54.478Z"
 ---
 
 # Fontes de contexto por escopo e compilação por asset
@@ -163,3 +165,7 @@ Corrige o canal único por hook (acima do teto de 10 KB) e a falta de fonte por 
 | `CLAUDE.md` compartilhado | bloco com marcadores; fora dele nada muda |
 | Rules grandes gastam contexto | orçamento de 6.000 caracteres; stub `needs-digest` |
 | omp/OpenCode não leem `.claude/rules` | seguem pela injeção por hook atual |
+
+## Execution History
+
+> Last updated: 2026-10-09T20:28:54.478Z | Progress: 0%
