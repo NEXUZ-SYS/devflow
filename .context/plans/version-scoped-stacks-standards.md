@@ -3,7 +3,7 @@ type: plan
 name: Escopo de versão para stacks e standards de perfil
 description: Stacks e standards de perfil passam a conhecer a versão do framework que o projeto realmente usa — resolvedor no nível do projeto, faixa appliesFrom/appliesUntil, e reconcile com poda.
 planSlug: version-scoped-stacks-standards
-summary: "Bug medido no nexuz/odoo_17: o init semeou as 7 séries odoo-12..odoo-18 no manifest e o linter std-odoo-version-api-hygiene deu 47 falso-positivos (46 <tree> + 1 attrs=, ambos regras do 18) num projeto exclusivamente 17. Sob grounding docs-only, série a mais vira resposta errada, não ruído de lint. Causa raiz dupla: não há resolução de versão no nível do projeto, e artefatos de perfil não podem declarar até quando valem (MIN_SERIES só modela a partir de quando). 12 tasks TDD: resolvedor declarativo por stack, faixa no frontmatter, predicado fail-closed no chokepoint findApplicableStandards, split do std com duas faixas, remoção das 4 cópias divergentes de odooTargetSeries, e reconcile com poda sob confirmação. Retrocompatibilidade é a propriedade de segurança principal, com teste dedicado nas fases de loader e predicado."
+summary: "Bug medido num projeto Odoo 17 real: o init semeou as 7 séries odoo-12..odoo-18 no manifest e o linter std-odoo-version-api-hygiene deu 47 falso-positivos (46 <tree> + 1 attrs=, ambos regras do 18) num projeto exclusivamente 17. Sob grounding docs-only, série a mais vira resposta errada, não ruído de lint. Causa raiz dupla: não há resolução de versão no nível do projeto, e artefatos de perfil não podem declarar até quando valem (MIN_SERIES só modela a partir de quando). 12 tasks TDD: resolvedor declarativo por stack, faixa no frontmatter, predicado fail-closed no chokepoint findApplicableStandards, split do std com duas faixas, remoção das 4 cópias divergentes de odooTargetSeries, e reconcile com poda sob confirmação. Retrocompatibilidade é a propriedade de segurança principal, com teste dedicado nas fases de loader e predicado."
 agents:
   - type: "backend-specialist"
     role: "Resolvedor de versão, loader de standards e lib de manifesto"
@@ -33,7 +33,7 @@ phases:
       - "12 tasks, todas com Step 1 test-first, sem placeholder proibido"
     steps:
       - order: 1
-        description: "Spec com 3 decisões fechadas e evidência medida no nexuz/odoo_17"
+        description: "Spec com 3 decisões fechadas e evidência medida num projeto Odoo 17 real"
         assignee: "architect-specialist"
         deliverables:
           - "spec aprovada, evolução da decisão 3 registrada"
@@ -168,7 +168,7 @@ lastUpdated: "2026-09-02T21:19:45.377Z"
 
 - **Objetivo:** stacks e standards de perfil passam a conhecer a versão do framework que o projeto realmente usa.
 - **Sinal de sucesso:** no fixture Odoo 17, o manifesto contém só `odoo-17` e nenhuma regra exclusiva do 18 dispara. No fixture Odoo 12, nem as regras de 17 nem as de 18 disparam. Projetos sem faixa declarada comportam-se exatamente como hoje.
-- **Evidência de origem:** 47 falso-positivos em 589 arquivos do `nexuz/odoo_17`; 46 `<tree>` (correto no 17, renomeado só no 18) e 1 `attrs=` (removido só no 18). Aplicando um gate `series >= 18` manualmente: 47 → 0.
+- **Evidência de origem:** 47 falso-positivos em 589 arquivos de um projeto Odoo 17 real; 46 `<tree>` (correto no 17, renomeado só no 18) e 1 `attrs=` (removido só no 18). Aplicando um gate `series >= 18` manualmente: 47 → 0.
 
 ## Restrições globais
 

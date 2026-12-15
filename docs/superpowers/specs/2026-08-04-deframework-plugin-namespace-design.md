@@ -50,7 +50,7 @@ existia; skills e agents é que ficaram do lado errado da linha.
 arquivo: ele mesmo. Nenhum profile o lista, nenhuma fase do PREVC o usa, nenhum comando
 o roteia. Ele documenta o package `com.moober_self_checkout`, deep links
 `nxz://` / `nxz.nexuz.app`, 148+ `testID` de telas de um app React Native — e carrega um
-**caminho absoluto da máquina do autor** (`/home/walterfrey/Documentos/code/nexuz/nxz_go_play_store/`)
+**caminho absoluto da máquina do autor** (`<projeto-real>/`)
 publicado num plugin MIT. Depende do Appium MCP, que o DevFlow não instala nem
 configura. Já existe duplicado em `~/.claude/skills/nxz-go-test`.
 

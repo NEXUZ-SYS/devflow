@@ -2,7 +2,7 @@
 
 **Data:** 2026-09-02
 **Status:** aprovado (brainstorming), pendente de plano de implementação
-**Origem:** bug reproduzido em produção no repositório `nexuz/odoo_17`
+**Origem:** bug reproduzido em produção num repositório Odoo 17 real
 
 ## Problema
 
@@ -12,7 +12,7 @@ a versão do framework que o projeto realmente usa**.
 
 ### Evidência (medida, não inferida)
 
-No `nexuz/odoo_17` — projeto exclusivamente Odoo 17 (submódulo em `branch = 17.0`, imagem
+Num projeto Odoo 17 real — projeto exclusivamente Odoo 17 (submódulo em `branch = 17.0`, imagem
 `odoo:17.0-20251222`, 48 de 54 manifestos `nxz` e 52 de 52 OCA declarando 17.x):
 
 1. **Stacks.** O `/devflow init` semeou as **7 séries** (`odoo-12` … `odoo-18`) no
@@ -319,7 +319,7 @@ quem editou localmente.
 - Corrigir os pins dos stacks default (`react: "19"` etc.) — o design os torna *resolvíveis*;
   revisar cada pin é decisão de curadoria à parte.
 
-## Impacto no `nexuz/odoo_17`
+## Impacto num projeto Odoo 17 real
 
 O repositório recebeu correções manuais durante o diagnóstico: gate `series >= 18` no
 `std-odoo-version-api-hygiene.js` ejetado, texto do `.md` corrigido, rótulo do `owl-patterns`

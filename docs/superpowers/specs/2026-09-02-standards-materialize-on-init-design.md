@@ -223,7 +223,7 @@ nesta sequência:
 |---|---|
 | Fiação de `project-init` + `context-sync` | A §6 da version-scoped move a decisão para `devflow-stacks.mjs reconcile` (*"os skills param de decidir e passam a chamar"*). Esta spec adiciona materialização nos mesmos dois pontos. Invertendo a ordem, a fiação é escrita duas vezes. |
 | `findApplicableStandards` | A §4 dela muda a assinatura (`ctx.versions`). Hoje é `(filePath, standards)` com 3 consumidores + 4 suítes. Esta spec usa o mesmo predicado como critério de seleção — tocá-lo duas vezes refaz os testes de ambas. |
-| `provenance-sync` | Sem conflito, aditivo nos dois sentidos: esta spec acrescenta a 3ª família + `transform`; a version-scoped só consome o que já existe e depende dele para preservar as correções manuais do `nexuz/odoo_17`. |
+| `provenance-sync` | Sem conflito, aditivo nos dois sentidos: esta spec acrescenta a 3ª família + `transform`; a version-scoped só consome o que já existe e depende dele para preservar as correções manuais de um projeto Odoo 17 real. |
 | `source: devflow-default` | Compatibilidade **verificada**: os 26 defaults carregam o campo, e a materialização copia o frontmatter íntegro (só a linha `linter:` é reescrita). O discriminador da §3 dela — *"standard default não pode declarar `appliesFrom`"* — continua funcionando depois desta mudança. |
 
 ### A assimetria de filtragem é deliberada

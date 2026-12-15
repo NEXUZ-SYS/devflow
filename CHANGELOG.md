@@ -160,7 +160,7 @@ Em qualquer ADR já em 2.x o nome gerado colide com uma versão histórica exist
 
 ### Fixed — Escopo de versão para stacks e standards de perfil (o Odoo 17 parava de receber regra do 18) — 12 tasks
 
-Nem stacks nem standards de perfil conheciam a **versão do framework** que o projeto realmente usa. Medido no `nexuz/odoo_17` — projeto exclusivamente 17 (submódulo `branch = 17.0`, imagem `odoo:17.0`, 48 de 54 manifestos `nxz` e 52 de 52 OCA em 17.x):
+Nem stacks nem standards de perfil conheciam a **versão do framework** que o projeto realmente usa. Medido num projeto Odoo 17 real — projeto exclusivamente 17 (submódulo `branch = 17.0`, imagem `odoo:17.0`, 48 de 54 manifestos `nxz` e 52 de 52 OCA em 17.x):
 
 - o `/devflow init` semeava as **7 séries** (`odoo-12` … `odoo-18`) no manifesto — não era detecção, era cópia verbatim de uma lista plana;
 - o linter `std-odoo-version-api-hygiene` produzia **47 violações em 589 arquivos, todas falso-positivo**: 46 × `<tree>` (a tag *correta* no 17 — a renomeação para `<list>` é do **18**) e 1 × `attrs=` (removido no **18**). As regras Python do mesmo linter davam **zero**;
