@@ -162,7 +162,7 @@ describe("version scope: faixa substitui os gates internos", () => {
     assert.equal(byId["std-odoo-api-removed-18"].appliesFrom, "18");
   });
 
-  it("REGRESSÃO nexuz/odoo_17: nenhuma regra exclusiva do 18 se aplica a um projeto 17", () => {
+  it("REGRESSÃO projeto Odoo 17 real: nenhuma regra exclusiva do 18 se aplica a um projeto 17", () => {
     const ids = findApplicableStandards(
       "addons/nxz_cadastro/views/cadastro_views.xml",
       profileStandards(),

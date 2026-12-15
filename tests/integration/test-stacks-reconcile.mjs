@@ -18,7 +18,7 @@ const FIXTURE = join(REPO, "tests/fixtures/version-scoped/odoo17");
 const MANIFEST_REL = ".context/engineering/stacks/manifest.yaml";
 
 // Copia o fixture e semeia o manifesto com as 7 séries — o estado exato que o
-// /devflow init produzia no nexuz/odoo_17.
+// /devflow init produzia num projeto Odoo 17 real.
 function setupOdoo17Project() {
   const root = mkdtempSync(join(tmpdir(), "reconcile-cli-"));
   cpSync(FIXTURE, root, { recursive: true });

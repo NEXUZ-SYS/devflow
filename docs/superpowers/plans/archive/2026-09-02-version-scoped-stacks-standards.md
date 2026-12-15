@@ -70,7 +70,7 @@ Cria os dois projetos-fixture antes de qualquer código de produção. As asser�
 
 - [ ] **Step 1: Criar o fixture Odoo 17**
 
-O fixture reproduz as três sondas do `nexuz/odoo_17` concordando em `17`.
+O fixture reproduz as três sondas de um projeto Odoo 17 real concordando em `17`.
 
 ```bash
 mkdir -p tests/fixtures/version-scoped/odoo17/addons/nxz_cadastro/views
@@ -1219,7 +1219,7 @@ git commit -m "refactor(odoo): split std-odoo-version-api-hygiene em -17 (Python
 - [ ] **Step 1: Escrever o teste de regressão que falha**
 
 ```js
-test("REGRESSÃO nexuz/odoo_17: nenhuma regra exclusiva do 18 se aplica a um projeto 17", () => {
+test("REGRESSÃO projeto Odoo 17 real: nenhuma regra exclusiva do 18 se aplica a um projeto 17", () => {
   const stds = loadStandardsForProfile("odoo");           // helper já existente no arquivo
   const ctx = { versions: new Map([["odoo", "17"]]) };
   const ids = findApplicableStandards(
